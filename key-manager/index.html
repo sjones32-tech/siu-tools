@@ -1201,6 +1201,7 @@
                 </div>
                 <span class="app-version-pill" title="BAI Key Manager version"><span class="vp-dot"></span>v<span id="appVersionNum"></span></span>
                 <button type="button" class="operator-chip" id="operatorChip" onclick="showOperatorModal()" title="Who is using Key Manager? Your name is stamped on loans, returns, transfers and audits."><span>👤</span> <span id="operatorName">Set operator</span></button>
+                <button type="button" class="operator-chip" id="testDataChip" style="display:none;background:#fef3c7;border-color:#f59e0b;color:#92400e;" onclick="navigateToPage('settings')" title="Test data is loaded. Click to open Settings, where you can remove it."><span>🧪</span> Test data</button>
             </div>
             <div class="scan-box" title="Scan a key tag here - or just scan anywhere on the page">
                 <span>🔎</span>
@@ -1338,11 +1339,12 @@
 				</div>  
                 <div class="form-group">
                     <label class="form-label">Location</label>
-                    <input type="text" id="keylocation" class="form-input" placeholder="e.g., SYD Office Cabinet">
+                    <select id="keyCabinetSelect" class="form-select" style="display:none;" onchange="onKeyCabinetPick()"></select>
+                    <input type="text" id="keylocation" class="form-input" placeholder="e.g., SYD Office Cabinet" style="margin-top:6px;">
                 </div>
 				<div class="form-group">
                     <label class="form-label">Location Number</label>
-                    <input type="text" id="keylocationNumber" class="form-input" placeholder="e.g., Hook 41">
+                    <input type="text" id="keylocationNumber" class="form-input" placeholder="e.g., Hook 41" oninput="this.removeAttribute('data-auto')">
                 </div>
 				</div>
 				<!-- NEW FIELDS -->
@@ -1790,9 +1792,12 @@
 	   you are asked 'Did the tags print OK?' (Yes / Reprint / No); the answer is remembered across reloads and
 	   keys only count as tagged once confirmed. Recent print batches can be reprinted from the Key Tags page;
 	   'Already printed' scope + 'Mark these as not printed' + per-key toggle fix keys marked by v2.13.0. */
+	/* v2.14.0: Key Tags gets a PRINT LIST (add many keys at once with a searchable picker, or custom tags that are not tied to a key;
+	   per-item copies and text; prints together, confirmed items leave the list), custom label sizes and an optional back-label page;
+	   Add/Edit Key form picks from existing cabinets and suggests the next free hook; Settings > Test Data loads/removes a marked TEST- data set. */
 	// Enhanced Data Structure with Metadata
 let appData = {
-    version: '2.13.1',
+    version: '2.14.0',
     metadata: {
         lastModified: null,
         lastBackup: null,
@@ -3643,6 +3648,8 @@ function showAddKeyToCabinet(cabinetId, cabinetName) {
     
     // Pre-fill the location field with the selected cabinet
     locationField.value = cabinetName;
+    populateKeyCabinetSelect();
+    syncKeyCabinetSelect();
     
     // Get next available hook number for this cabinet
     const keys = getKeys();
@@ -4021,6 +4028,15 @@ function loadSettingsContent(content) {
                 </div>
 
                 <!-- General Settings -->
+                <div class="form-section">
+                    <div class="form-section-title">🧪 Test Data</div>
+                    <p style="font-size:.88em;color:var(--text-secondary);line-height:1.5;margin-bottom:10px;">Adds a clearly marked sample set (IDs start with <strong>TEST-</strong>) so you can try tags, scanning, transfers, loans, overdue reminders and reports without touching real records. A safety snapshot is saved first, and one click removes it all again.</p>
+                    ${_testDataStatusHtml()}
+                    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+                        <button class="btn btn-primary" onclick="loadTestData()">🧪 Load test data</button>
+                        <button class="btn btn-danger" onclick="removeTestData()">🗑️ Remove test data</button>
+                    </div>
+                </div>
                 <div class="form-section">
                     <div class="form-section-title">⚙️ General Settings</div>
                     <div class="form-group">
@@ -4844,6 +4860,8 @@ function confirmTechAssignment(keyId) {
 
 // Key Management Functions
 function showAddKeyModal() {
+    populateKeyCabinetSelect();
+    syncKeyCabinetSelect();
     document.getElementById('addKeyModal').classList.add('show');
 }
 
@@ -5161,6 +5179,8 @@ function editKey(keyId) {
     document.getElementById('keylocationNumber').value = key.locationNumber || '';
     document.getElementById('assignedTechnician').value = key.assignedTechnician || '';
     document.getElementById('assignedDate').value = key.assignedDate || '';
+    populateKeyCabinetSelect();
+    syncKeyCabinetSelect();
     
     // Update button text
     document.getElementById('saveKeyBtn').textContent = 'Update Key';
@@ -5353,6 +5373,7 @@ function performSearch(query) {
 
 function updateDisplay() {
     updateStats();
+    updateTestDataChip();
     const keys = getKeys();
     const loans = getLoans();
     updateKeysDisplay(keys.filter(k => k.available));
@@ -6361,7 +6382,7 @@ function clearStorage() {
             kmDb.del('handles', 'autosave').catch(function(){});
             localStorage.clear();
             appData = {
-                version: '2.13.1',
+                version: '2.14.0',
                 metadata: {
                     lastModified: null,
                     lastBackup: null,
@@ -6679,6 +6700,8 @@ function dispatchTableAction(scope, action, id){
         if(action === 'yes') return confirmTagBatch(id, true);
         if(action === 'no') return confirmTagBatch(id, false);
         if(action === 'reprint') return reprintTagBatch(id);
+    } else if(scope === 'tagq'){
+        if(action === 'remove') return removeFromTagQueue([id]);
     }
 }
 
@@ -8086,28 +8109,42 @@ function updateTagCount(){
 function loadKeyTagsContent(content){
     var cabs = (appData.cabinets || []);
     var cabOpts = cabs.map(function(c){ return '<option value="' + escapeAttr(c.name) + '">' + escapeHtml(c.name) + '</option>'; }).join('');
+    var st = _loadTagSettings();
+    var so = function(v, label){ return '<option value="' + v + '"' + (st.size === v ? ' selected' : '') + '>' + label + '</option>'; };
+    var bk = function(i){ return '<input type="text" id="tagBack' + i + '" class="form-input" maxlength="40" value="' + escapeAttr(st.back[i - 1] || '') + '" placeholder="Line ' + i + '" oninput="saveTagSettingsFromForm()" style="margin-bottom:6px;">'; };
     content.innerHTML = ''
         + '<div class="card"><div class="card-header"><div class="card-title">Key Tags</div></div>'
         + '<div class="card-body">'
         + '<div id="tagPending"></div>'
         + '<p style="color:var(--text-secondary);font-size:.9em;margin-bottom:16px;">Generate scannable CODE128 tags for your keys. The barcode value is the <strong>Key ID</strong>, so a scan matches exactly what this app tracks.</p>'
+        + '<div style="font-weight:700;margin-bottom:8px;">Label settings</div>'
+        + '<div class="form-row">'
+        + '<div class="form-group"><label class="form-label">Label size</label><select id="tagSize" class="form-select" onchange="saveTagSettingsFromForm()">' + so('37x21', '37 \u00d7 21 mm') + so('50x30', '50 \u00d7 30 mm') + so('40x20', '40 \u00d7 20 mm') + so('63x38', '63 \u00d7 38 mm') + so('custom', 'Custom size\u2026') + '</select></div>'
+        + '<div class="form-group"><label class="form-label">Header text</label><input type="text" id="tagHeader" class="form-input" value="' + escapeAttr(st.header) + '" maxlength="24" oninput="saveTagSettingsFromForm()"></div>'
+        + '</div>'
+        + '<div class="form-row" id="tagCustomSize" style="' + (st.size === 'custom' ? '' : 'display:none;') + '">'
+        + '<div class="form-group"><label class="form-label">Width (mm, 15\u2013120)</label><input type="number" id="tagW" class="form-input" min="15" max="120" value="' + escapeAttr(String(st.w)) + '" onchange="saveTagSettingsFromForm()" style="max-width:140px;"></div>'
+        + '<div class="form-group"><label class="form-label">Height (mm, 10\u2013120)</label><input type="number" id="tagH" class="form-input" min="10" max="120" value="' + escapeAttr(String(st.h)) + '" onchange="saveTagSettingsFromForm()" style="max-width:140px;"></div>'
+        + '</div>'
+        + '<label class="check" style="margin:4px 0 12px;display:flex;align-items:center;gap:8px;font-size:.9em;"><input type="checkbox" id="tagShowLogo"' + (st.showLogo ? ' checked' : '') + ' onchange="saveTagSettingsFromForm()" style="width:auto;"> Show BAI logo on tags</label>'
+        + '<details' + (st.back.some(Boolean) ? ' open' : '') + ' style="margin-bottom:6px;"><summary style="cursor:pointer;font-weight:600;font-size:.9em;">Back label (optional) \u2014 prints as a second page, one per tag</summary><div style="margin-top:8px;max-width:420px;">' + bk(1) + bk(2) + bk(3) + '</div></details>'
+        + '<div id="tagQueue"></div>'
+        + '<div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border);">'
+        + '<div style="font-weight:700;margin-bottom:8px;">Print a whole group</div>'
         + '<div class="form-row">'
         + '<div class="form-group"><label class="form-label">Which keys</label><select id="tagScope" class="form-select" onchange="updateTagCount()"><option value="all">All keys</option><option value="untagged">Untagged only (not confirmed printed)</option><option value="tagged">Already printed (to reprint)</option><option value="available">Available only</option><option value="onloan">On loan only</option><option value="cabinet">By cabinet</option></select></div>'
         + '<div class="form-group" id="tagCabinetWrap" style="display:none;"><label class="form-label">Cabinet</label><select id="tagCabinet" class="form-select" onchange="updateTagCount()">' + cabOpts + '</select></div>'
-        + '</div>'
-        + '<div class="form-row">'
-        + '<div class="form-group"><label class="form-label">Label size</label><select id="tagSize" class="form-select"><option value="37x21">37 \u00d7 21 mm</option><option value="50x30">50 \u00d7 30 mm</option><option value="40x20">40 \u00d7 20 mm</option><option value="63x38">63 \u00d7 38 mm</option></select></div>'
         + '<div class="form-group"><label class="form-label">Copies per key</label><input type="number" id="tagCopies" class="form-input" value="1" min="1" max="50" style="max-width:120px;" oninput="updateTagCount()"></div>'
-        + '<div class="form-group"><label class="form-label">Header text</label><input type="text" id="tagHeader" class="form-input" value="BAI KEY" maxlength="24"></div>'
         + '</div>'
-        + '<label class="check" style="margin:4px 0 14px;display:flex;align-items:center;gap:8px;font-size:.9em;"><input type="checkbox" id="tagShowLogo" checked style="width:auto;"> Show BAI logo on tags</label>'
         + '<div id="tagCount" style="font-size:.9em;color:var(--text-secondary);margin-bottom:14px;"></div>'
         + '<button class="btn btn-primary" onclick="generateKeyTagsFromForm()">\ud83c\udff7\ufe0f Generate &amp; print tags</button>'
         + ' <button class="btn btn-secondary" onclick="clearTagStatusForScope()">Mark these as not printed</button>'
+        + '</div>'
         + '<p style="font-size:.82em;color:var(--text-secondary);margin-top:10px;">Opens a print-ready A4 sheet in a new window (needs an internet connection for the barcode library). When you close it you will be asked whether the tags printed - keys only count as tagged once you confirm.</p>'
         + '<div id="tagBatches"></div>'
         + '</div></div>';
     updateTagCount();
+    renderTagQueue();
     renderTagBatches();
 }
 function generateKeyTagsFromForm(){
@@ -8115,17 +8152,19 @@ function generateKeyTagsFromForm(){
     var cab = (document.getElementById('tagCabinet') || {}).value || '';
     var keys = _tagKeysByScope(scope, cab);
     if(keys.length === 0){ showAlert('No keys match that selection', 'error'); return; }
-    var size = ((document.getElementById('tagSize') || {}).value || '37x21').split('x');
+    var st = _tagSettings();
     generateKeyTags(keys.map(function(k){ return k.id; }), {
-        width: parseInt(size[0], 10) || 37,
-        height: parseInt(size[1], 10) || 21,
+        width: st.width,
+        height: st.height,
         copies: Math.max(1, Math.min(50, parseInt((document.getElementById('tagCopies') || {}).value, 10) || 1)),
-        header: ((document.getElementById('tagHeader') || {}).value || 'BAI KEY').trim() || 'BAI KEY',
-        showLogo: (document.getElementById('tagShowLogo') || {}).checked !== false
+        header: st.header,
+        showLogo: st.showLogo,
+        back: st.back
     });
 }
 function printKeyTag(keyId){
-    generateKeyTags([keyId], { width:37, height:21, copies:1, header:'BAI KEY', showLogo:true });
+    var st = _tagSettings();
+    generateKeyTags([keyId], { width:st.width, height:st.height, copies:1, header:st.header, showLogo:st.showLogo, back:st.back });
 }
 function _tagSheetHtml(list, opts){
     opts = opts || {};
@@ -8149,6 +8188,14 @@ function _tagSheetHtml(list, opts){
     }
     var labels = '';
     list.forEach(function(k){ for(var c = 0; c < copies; c++){ labels += labelHTML(k); } });
+    var nLabels = list.length * copies, uniq = {}; list.forEach(function(k){ uniq[k.id] = 1; });
+    var backLines = (opts.back || []).filter(function(t){ return t && String(t).trim(); }), backHtml = '';
+    if(backLines.length){
+        var bfs = Math.max(5, Math.min(H * 0.35, 9)).toFixed(1);
+        var oneBack = '<div class="kb" style="width:' + W + 'mm;height:' + H + 'mm">' + backLines.map(function(t){ return '<div class="bl" style="font-size:' + bfs + 'pt">' + escapeHtml(t) + '</div>'; }).join('') + '</div>';
+        var allBack = ''; for(var bi = 0; bi < nLabels; bi++){ allBack += oneBack; }
+        backHtml = '<div class="sheet back">' + allBack + '</div>';
+    }
     var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Key Tags</title>'
         + '<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"><\/script>'
         + '<style>'
@@ -8162,12 +8209,15 @@ function _tagSheetHtml(list, opts){
         + '.bc svg{max-width:100%;max-height:100%;height:auto;width:auto}'
         + '.ki{margin:0;font-weight:700;line-height:1.15;font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}'
         + '.ki.sub{font-weight:600;opacity:.85}'
+        + '.kb{margin:1mm;padding:1.5mm;border:1px solid #000;background:#fff;text-align:center;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:.6mm;flex:0 0 auto;overflow:hidden}'
+        + '.bl{margin:0;line-height:1.25;word-break:break-word;max-width:96%}'
+        + '.sheet.back{page-break-before:always}'
         + '.toolbar{padding:12px;text-align:center;background:#f3f4f6;font-family:system-ui,Segoe UI,Arial,sans-serif;font-size:14px;color:#111}'
         + '.toolbar button{padding:9px 18px;background:#0a52cc;color:#fff;border:none;border-radius:6px;font-size:14px;cursor:pointer;margin-left:8px}'
         + '@media print{.toolbar{display:none}}'
         + '</style></head><body>'
-        + '<div class="toolbar">' + list.length + ' key(s), ' + (list.length * copies) + ' tag(s)<button onclick="window.print()">Print</button><div style="font-size:12px;color:#555;margin-top:6px;">When you are done, close this window and confirm in Key Manager that the tags printed.</div></div>'
-        + '<div class="sheet">' + labels + '</div>'
+        + '<div class="toolbar">' + Object.keys(uniq).length + ' ' + (opts.unit || 'key') + '(s), ' + nLabels + ' tag(s)' + (backLines.length ? (' + ' + nLabels + ' back label(s) on the next page') : '') + '<button onclick="window.print()">Print</button><div style="font-size:12px;color:#555;margin-top:6px;">When you are done, close this window and confirm in Key Manager that the tags printed.</div></div>'
+        + '<div class="sheet">' + labels + '</div>' + backHtml
         + '<script>(function(){function r(){document.querySelectorAll("svg[data-code]").forEach(function(s){try{JsBarcode(s,s.getAttribute("data-code"),{format:"CODE128",width:' + modW.toFixed(2) + ',height:' + barH + ',displayValue:false,margin:2});}catch(e){}});setTimeout(function(){try{window.focus();window.print();}catch(e){}},250);}if(window.JsBarcode){r();}else{var n=0,t=setInterval(function(){n++;if(window.JsBarcode){clearInterval(t);r();}else if(n>100){clearInterval(t);var tb=document.querySelector(".toolbar");if(tb)tb.insertAdjacentHTML("beforeend","<div style=\'color:#b00;margin-top:8px\'>Barcode library did not load \u2014 check your internet connection, then use Print.</div>");}},50);}})();<\/script>'
         + '</body></html>';
     return html;
@@ -8440,6 +8490,7 @@ function initStartupExtras(){
         if(!getOperator() && !operatorPromptSkipped() && !document.getElementById('firstRunModal')){ setTimeout(showOperatorModal, 500); }
     } catch(e){ console.warn(e); }
     try { setTimeout(promptPendingTagBatches, 1500); } catch(e){ console.warn(e); }
+    try { updateTestDataChip(); } catch(e){ console.warn(e); }
 }
 
 window.takeSafetySnapshot = takeSafetySnapshot;
@@ -8718,9 +8769,51 @@ window.openUntaggedTags = openUntaggedTags;
 
 
 
-// ===================== v2.13.1: tags only count as printed once you confirm they did =====================
+// ===================== v2.13.1 / v2.14.0: key tags - confirm before marking printed, print list, custom tags =====================
 var TAG_BATCH_KEY = 'keyManagerTagBatches';
+var TAG_QUEUE_KEY = 'keyManagerTagQueue';
+var TAG_SETTINGS_KEY = 'keyManagerTagSettings';
 var __tagWatch = {};
+var __tpSel = {};
+function _clampInt(v, lo, hi, dflt){ var n = parseInt(v, 10); if(isNaN(n)) n = dflt; return Math.max(lo, Math.min(hi, n)); }
+function _natCmp(a, b){ return String(a).localeCompare(String(b), undefined, { numeric:true }); }
+
+/* ---- label settings (size, header, logo, back label) - remembered between visits ---- */
+function _loadTagSettings(){
+    var d = { size:'37x21', w:37, h:21, header:'BAI KEY', showLogo:true, back:['', '', ''] };
+    try{
+        var s = JSON.parse(localStorage.getItem(TAG_SETTINGS_KEY) || 'null');
+        if(s && typeof s === 'object'){ for(var k in d){ if(s[k] !== undefined) d[k] = s[k]; } }
+    }catch(e){}
+    if(!Array.isArray(d.back)) d.back = ['', '', ''];
+    while(d.back.length < 3) d.back.push('');
+    return d;
+}
+function _tagSettings(){
+    var d = _loadTagSettings();
+    var g = function(id){ return document.getElementById(id); };
+    if(g('tagSize')){        // the Key Tags page is open: use what it shows right now
+        d.size = g('tagSize').value || d.size;
+        d.w = (g('tagW') || {}).value || d.w;
+        d.h = (g('tagH') || {}).value || d.h;
+        d.header = ((g('tagHeader') || {}).value || '').trim() || 'BAI KEY';
+        d.showLogo = (g('tagShowLogo') || {}).checked !== false;
+        d.back = [1, 2, 3].map(function(i){ return ((g('tagBack' + i) || {}).value || '').trim(); });
+    }
+    var width, height;
+    if(d.size === 'custom'){ width = _clampInt(d.w, 15, 120, 37); height = _clampInt(d.h, 10, 120, 21); }
+    else { var p = String(d.size || '37x21').split('x'); width = parseInt(p[0], 10) || 37; height = parseInt(p[1], 10) || 21; }
+    return { width:width, height:height, header:(String(d.header || '').trim() || 'BAI KEY'), showLogo:d.showLogo !== false, back:d.back.slice(0, 3).map(function(t){ return String(t || '').trim(); }) };
+}
+function saveTagSettingsFromForm(){
+    var g = function(id){ return document.getElementById(id); };
+    if(!g('tagSize')) return;
+    var d = { size:g('tagSize').value, w:(g('tagW') || {}).value || 37, h:(g('tagH') || {}).value || 21, header:((g('tagHeader') || {}).value || '').trim() || 'BAI KEY', showLogo:(g('tagShowLogo') || {}).checked !== false, back:[1, 2, 3].map(function(i){ return ((g('tagBack' + i) || {}).value || '').trim(); }) };
+    try{ localStorage.setItem(TAG_SETTINGS_KEY, JSON.stringify(d)); }catch(e){}
+    var cw = g('tagCustomSize'); if(cw) cw.style.display = (d.size === 'custom') ? '' : 'none';
+}
+
+/* ---- print batches: remembered until you say whether they printed ---- */
 function _loadTagBatches(){
     try{ var a = JSON.parse(localStorage.getItem(TAG_BATCH_KEY) || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; }
 }
@@ -8733,9 +8826,19 @@ function _saveTagBatches(list){
     return keep;
 }
 function _batchSummary(b){
-    var n = b.keyIds.length * ((b.opts && b.opts.copies) || 1);
-    var ids = b.keyIds.slice(0, 4).join(', ') + (b.keyIds.length > 4 ? (' +' + (b.keyIds.length - 4) + ' more') : '');
-    return { n:n, ids:ids };
+    var ids;
+    if(b.items){
+        var n = 0, seen = {}; ids = [];
+        b.items.forEach(function(it){ n += it.copies; if(!seen[it.code]){ seen[it.code] = 1; ids.push(it.code); } });
+        return { n:n, count:ids.length, noun:'item', ids:ids.slice(0, 4).join(', ') + (ids.length > 4 ? (' +' + (ids.length - 4) + ' more') : '') };
+    }
+    ids = b.keyIds;
+    return { n:ids.length * ((b.opts && b.opts.copies) || 1), count:ids.length, noun:'key', ids:ids.slice(0, 4).join(', ') + (ids.length > 4 ? (' +' + (ids.length - 4) + ' more') : '') };
+}
+function _expandItems(items){
+    var list = [];
+    items.forEach(function(it){ for(var c = 0; c < it.copies; c++){ list.push({ id:it.code, description:it.text }); } });
+    return list;
 }
 function _openTagWindow(html){
     var w = window.open('', '_blank', 'width=900,height=1000,scrollbars=yes');
@@ -8743,19 +8846,24 @@ function _openTagWindow(html){
     w.document.open(); w.document.write(html); w.document.close();
     return w;
 }
+function _registerTagBatch(w, fields){
+    var batch = { id:'TAGB-' + Date.now(), when:new Date().toISOString(), by:getOperator(), status:'pending' };
+    for(var k in fields){ batch[k] = fields[k]; }
+    var all = _loadTagBatches(); all.unshift(batch); _saveTagBatches(all);
+    watchTagWindow(batch.id, w);
+    renderTagBatches();
+    return batch;
+}
 function generateKeyTags(keyIds, opts){
     var allKeys = getKeys();
     var list = keyIds.map(function(id){ return allKeys.find(function(k){ return k.id === id; }); }).filter(Boolean);
     if(list.length === 0){ showAlert('No keys to tag', 'error'); return; }
     opts = opts || {};
-    var o = { width:opts.width || 37, height:opts.height || 21, copies:opts.copies || 1, header:opts.header || 'BAI KEY', showLogo:opts.showLogo !== false };
+    var o = { width:opts.width || 37, height:opts.height || 21, copies:opts.copies || 1, header:opts.header || 'BAI KEY', showLogo:opts.showLogo !== false, back:opts.back || [] };
     var w = _openTagWindow(_tagSheetHtml(list, o));
     if(!w) return;
     // The keys are NOT marked as tagged here - only when you confirm the print worked.
-    var batch = { id:'TAGB-' + Date.now(), when:new Date().toISOString(), by:getOperator(), keyIds:list.map(function(k){ return k.id; }), opts:o, status:'pending' };
-    var all = _loadTagBatches(); all.unshift(batch); _saveTagBatches(all);
-    watchTagWindow(batch.id, w);
-    renderTagBatches();
+    _registerTagBatch(w, { keyIds:list.map(function(k){ return k.id; }), opts:o });
 }
 function watchTagWindow(batchId, w){
     if(__tagWatch[batchId]) clearInterval(__tagWatch[batchId]);
@@ -8777,8 +8885,8 @@ function promptTagConfirm(batchId){
     modal.innerHTML =
         '<div class="modal-content" style="max-width:500px;">'
         + '<div class="modal-header"><h3 class="modal-title">Did the tags print OK?</h3><button class="modal-close" onclick="closeTagConfirm()">\u00d7</button></div>'
-        + '<div class="modal-body"><p style="line-height:1.55;margin-bottom:10px;"><strong>' + s.n + ' tag' + (s.n === 1 ? '' : 's') + '</strong> for ' + b.keyIds.length + ' key' + (b.keyIds.length === 1 ? '' : 's') + ': ' + escapeHtml(s.ids) + '</p>'
-        + '<p style="color:var(--text-secondary);font-size:.9em;line-height:1.5;">Keys only count as tagged once you confirm. If something went wrong choose <strong>Reprint</strong> or <strong>No</strong> \u2014 the keys stay in \u201cUntagged only\u201d, so nothing is lost.' + (more ? (' (' + more + ' other batch' + (more === 1 ? ' is' : 'es are') + ' also waiting \u2014 see Key Tags.)') : '') + '</p></div>'
+        + '<div class="modal-body"><p style="line-height:1.55;margin-bottom:10px;"><strong>' + s.n + ' tag' + (s.n === 1 ? '' : 's') + '</strong> for ' + s.count + ' ' + s.noun + (s.count === 1 ? '' : 's') + ': ' + escapeHtml(s.ids) + '</p>'
+        + '<p style="color:var(--text-secondary);font-size:.9em;line-height:1.5;">Keys only count as tagged once you confirm. If something went wrong choose <strong>Reprint</strong> or <strong>No</strong> \u2014 the keys stay in \u201cUntagged only\u201d' + (b.fromList ? ' and the items stay in your print list' : '') + ', so nothing is lost.' + (more ? (' (' + more + ' other batch' + (more === 1 ? ' is' : 'es are') + ' also waiting \u2014 see Key Tags.)') : '') + '</p></div>'
         + '<div class="modal-footer" style="flex-wrap:wrap;">'
         + '<button class="btn btn-danger" onclick="confirmTagBatch(\'' + id + '\', false)">\u2717 No \u2014 not printed</button>'
         + '<button class="btn btn-secondary" onclick="reprintFromPrompt(\'' + id + '\')">Reprint</button>'
@@ -8800,30 +8908,40 @@ function confirmTagBatch(id, ok){
         var keys = getKeys();
         b.keyIds.forEach(function(kid){ var k = keys.find(function(x){ return x.id === kid; }); if(k){ k.tagPrintedDate = day; k.tagPrintedBy = by; n++; } });
         b.status = 'printed';
+        if(b.fromList && b.uids){          // a confirmed print list is done - those items leave the list
+            var gone = {}; b.uids.forEach(function(u){ gone[u] = true; });
+            _saveTagQueue(_loadTagQueue().filter(function(it){ return !gone[it.uid]; }));
+        }
         markDataChanged();
-        showAlert(n + ' key(s) marked as tagged', 'success');
+        showAlert(n ? (n + ' key(s) marked as tagged') : 'Marked as printed', 'success');
     } else {
         b.status = 'failed';
-        showAlert('Left as not printed \u2014 those keys stay in \u201cUntagged only\u201d. Use Reprint any time.', 'info');
+        showAlert('Left as not printed \u2014 those keys stay in \u201cUntagged only\u201d' + (b.fromList ? ' and the items stay in your print list' : '') + '. Use Reprint any time.', 'info');
     }
     b.confirmedAt = new Date().toISOString();
     _saveTagBatches(all);
     renderNeedsAttention();
     updateTagCount();
     renderTagBatches();
+    renderTagQueue();
 }
 function reprintTagBatch(id){
     var all = _loadTagBatches();
     var b = all.find(function(x){ return x.id === id; });
     if(!b){ showAlert('That print batch is no longer on this device', 'error'); return; }
-    var keys = getKeys();
-    var list = b.keyIds.map(function(kid){ return keys.find(function(k){ return k.id === kid; }); }).filter(Boolean);
-    if(list.length === 0){ showAlert('None of those keys exist any more', 'error'); return; }
+    var list, skipped = 0;
+    if(b.items){ list = _expandItems(b.items); }
+    else {
+        var keys = getKeys();
+        list = b.keyIds.map(function(kid){ return keys.find(function(k){ return k.id === kid; }); }).filter(Boolean);
+        skipped = b.keyIds.length - list.length;
+        if(list.length === 0){ showAlert('None of those keys exist any more', 'error'); return; }
+    }
     var w = _openTagWindow(_tagSheetHtml(list, b.opts || {}));
     if(!w) return;
     if(b.status === 'failed'){ b.status = 'pending'; _saveTagBatches(all); }
     if(b.status === 'pending'){ watchTagWindow(b.id, w); }
-    if(list.length < b.keyIds.length){ showAlert((b.keyIds.length - list.length) + ' key(s) from that batch no longer exist and were skipped', 'info'); }
+    if(skipped){ showAlert(skipped + ' key(s) from that batch no longer exist and were skipped', 'info'); }
     renderTagBatches();
 }
 function renderTagBatches(){
@@ -8874,12 +8992,448 @@ function setKeyTagPrinted(keyId, printed){
     renderNeedsAttention();
     updateTagCount();
 }
+
+/* ---- the print list (queue): add many keys, add custom tags, print them together ---- */
+function _loadTagQueue(){
+    try{ var a = JSON.parse(localStorage.getItem(TAG_QUEUE_KEY) || '[]'); return Array.isArray(a) ? a.filter(function(it){ return it && it.code; }) : []; }catch(e){ return []; }
+}
+function _saveTagQueue(q){ try{ localStorage.setItem(TAG_QUEUE_KEY, JSON.stringify(q)); }catch(e){} }
+function _newUid(){ return 'Q' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+function _queueItemText(it){
+    if(it.additional !== null && it.additional !== undefined) return String(it.additional);
+    var k = getKeys().find(function(x){ return x.id === it.code; });
+    return k ? (k.description || (k.location && k.location !== 'Unspecified' ? k.location : '') || '') : '';
+}
+function addKeysToTagQueue(ids){
+    var q = _loadTagQueue(), have = {};
+    q.forEach(function(it){ if(it.kind === 'key') have[it.code] = true; });
+    var keys = getKeys(), added = 0, skipped = 0;
+    ids.slice().sort(_natCmp).forEach(function(id){
+        if(have[id]){ skipped++; return; }
+        if(!keys.some(function(k){ return k.id === id; })) return;
+        q.push({ uid:_newUid(), kind:'key', code:id, additional:null, copies:1 });
+        have[id] = true; added++;
+    });
+    _saveTagQueue(q); renderTagQueue();
+    showAlert(added + ' key(s) added to the print list' + (skipped ? (' (' + skipped + ' already there)') : ''), added ? 'success' : 'info');
+    return added;
+}
+function addCustomTagsToQueue(items){
+    var q = _loadTagQueue(), added = 0, updated = 0;
+    items.forEach(function(item){
+        var ex = q.find(function(it){ return it.kind === 'custom' && it.code === item.code; });
+        if(ex){ ex.additional = item.additional; ex.copies = item.copies; updated++; }
+        else { q.push({ uid:_newUid(), kind:'custom', code:item.code, additional:item.additional, copies:item.copies }); added++; }
+    });
+    _saveTagQueue(q); renderTagQueue();
+    showAlert((added ? (added + ' custom tag(s) added') : '') + (added && updated ? ', ' : '') + (updated ? (updated + ' updated') : '') + ' in the print list', 'success');
+    return added + updated;
+}
+function removeFromTagQueue(uids){
+    var set = {}; uids.forEach(function(u){ set[u] = true; });
+    _saveTagQueue(_loadTagQueue().filter(function(it){ return !set[it.uid]; }));
+    renderTagQueue();
+}
+function clearTagQueue(){
+    var q = _loadTagQueue(); if(q.length === 0) return;
+    if(!confirm('Remove all ' + q.length + ' item(s) from the print list?')) return;
+    _saveTagQueue([]); renderTagQueue();
+}
+function setTagQueueText(el){
+    var uid = el.getAttribute('data-uid'), q = _loadTagQueue();
+    var it = q.find(function(x){ return x.uid === uid; });
+    if(!it) return;
+    it.additional = String(el.value || '').slice(0, 40);
+    _saveTagQueue(q);
+}
+function setTagQueueCopies(el){
+    var uid = el.getAttribute('data-uid'), q = _loadTagQueue();
+    var it = q.find(function(x){ return x.uid === uid; });
+    if(!it) return;
+    it.copies = _clampInt(el.value, 1, 50, 1);
+    _saveTagQueue(q); renderTagQueue();
+}
+function renderTagQueue(){
+    var el = document.getElementById('tagQueue'); if(!el) return;
+    var keys = getKeys();
+    var q = _loadTagQueue().filter(function(it){ return it.kind === 'custom' || keys.some(function(k){ return k.id === it.code; }); });
+    var total = 0; q.forEach(function(it){ total += it.copies; });
+    var head = '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;margin:0 0 10px;">'
+        + '<div><div style="font-weight:700;">Print list</div><div style="font-size:.85em;color:var(--text-secondary);">' + (q.length ? (q.length + ' item' + (q.length === 1 ? '' : 's') + ' \u00b7 ' + total + ' tag' + (total === 1 ? '' : 's')) : 'Nothing queued yet') + '</div></div>'
+        + '<div style="display:flex;flex-wrap:wrap;gap:8px;"><button class="btn btn-secondary" onclick="showTagPicker()">\u2795 Add keys\u2026</button><button class="btn btn-secondary" onclick="showCustomTagModal()">\u270f\ufe0f Custom tag\u2026</button>' + (q.length ? '<button class="btn btn-secondary" onclick="clearTagQueue()">Clear list</button>' : '') + '</div></div>';
+    var body;
+    if(q.length){
+        body = '<div class="table-scroll" style="max-height:340px;overflow:auto;"><table class="data-table"><thead><tr><th class="no-sort">Barcode</th><th class="no-sort">Text under the barcode</th><th class="no-sort" style="width:90px;">Copies</th><th class="no-sort"></th></tr></thead><tbody>'
+            + q.map(function(it){
+                return '<tr><td class="cell-mono">' + escapeHtml(it.code) + (it.kind === 'custom' ? ' <span class="badge badge-info">custom</span>' : '') + '</td>'
+                    + '<td><input type="text" class="form-input" maxlength="40" value="' + escapeAttr(_queueItemText(it)) + '" placeholder="(none)" data-uid="' + escapeAttr(it.uid) + '" oninput="setTagQueueText(this)" style="padding:6px 8px;"></td>'
+                    + '<td><input type="number" class="form-input" min="1" max="50" value="' + it.copies + '" data-uid="' + escapeAttr(it.uid) + '" onchange="setTagQueueCopies(this)" style="padding:6px 8px;"></td>'
+                    + '<td><button class="btn btn-sm btn-danger" data-action="tagq:remove" data-id="' + escapeAttr(it.uid) + '">Remove</button></td></tr>';
+            }).join('')
+            + '</tbody></table></div>'
+            + '<div style="margin-top:12px;"><button class="btn btn-primary" onclick="printTagQueue()">\ud83c\udff7\ufe0f Print list (' + total + ' tag' + (total === 1 ? '' : 's') + ')</button> <span style="font-size:.82em;color:var(--text-secondary);margin-left:6px;">Confirmed items leave the list; if a print fails they stay.</span></div>';
+    } else {
+        body = '<div style="padding:14px;border:1px dashed var(--border);border-radius:8px;color:var(--text-secondary);font-size:.9em;line-height:1.5;">Add several keys at once with <strong>Add keys</strong>, or make tags that are not tied to a key record with <strong>Custom tag</strong>. They print together using the label settings above.</div>';
+    }
+    el.innerHTML = '<div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">' + head + body + '</div>';
+}
+function printTagQueue(){
+    var keys = getKeys();
+    var q = _loadTagQueue();
+    var live = q.filter(function(it){ return it.kind === 'custom' || keys.some(function(k){ return k.id === it.code; }); });
+    if(live.length !== q.length){ _saveTagQueue(live); renderTagQueue(); showAlert((q.length - live.length) + ' item(s) skipped - that key no longer exists', 'info'); }
+    if(live.length === 0){ showAlert('The print list is empty', 'error'); return; }
+    var st = _tagSettings();
+    var items = live.map(function(it){ return { code:it.code, text:_queueItemText(it), copies:it.copies, kind:it.kind }; });
+    var o = { width:st.width, height:st.height, copies:1, header:st.header, showLogo:st.showLogo, back:st.back, unit:'item' };
+    var w = _openTagWindow(_tagSheetHtml(_expandItems(items), o));
+    if(!w) return;
+    var keyIds = [];
+    items.forEach(function(it){ if(it.kind === 'key' && keyIds.indexOf(it.code) === -1) keyIds.push(it.code); });
+    _registerTagBatch(w, { keyIds:keyIds, items:items, uids:live.map(function(it){ return it.uid; }), fromList:true, opts:o });
+}
+
+/* ---- picker: tick many keys, add them all ---- */
+function _pickerKeys(){
+    var q = (((document.getElementById('tpSearch') || {}).value) || '').toLowerCase().trim();
+    var st = ((document.getElementById('tpStatus') || {}).value) || 'all';
+    var cab = ((document.getElementById('tpCab') || {}).value) || '';
+    return getKeys().filter(function(k){
+        if(st === 'untagged' && k.tagPrintedDate) return false;
+        if(st === 'tagged' && !k.tagPrintedDate) return false;
+        if(cab && k.location !== cab) return false;
+        if(q){
+            var hay = [k.id, k.description, k.location, k.locationNumber, k.keyNumber, k.keySN, k.assignedTechnician].map(function(x){ return String(x || '').toLowerCase(); }).join(' ');
+            if(hay.indexOf(q) === -1) return false;
+        }
+        return true;
+    }).sort(function(a, b){ return _natCmp(a.id, b.id); });
+}
+function _updatePickerCount(){
+    var n = Object.keys(__tpSel).length;
+    var c = document.getElementById('tpCount'); if(c) c.textContent = n + ' selected';
+    var b = document.getElementById('tpAddBtn'); if(b){ b.textContent = n ? ('Add ' + n + ' to list') : 'Add to list'; b.disabled = !n; }
+}
+function renderTagPicker(){
+    var el = document.getElementById('tpList'); if(!el) return;
+    var inQ = {}; _loadTagQueue().forEach(function(it){ if(it.kind === 'key') inQ[it.code] = true; });
+    var rows = _pickerKeys();
+    el.innerHTML = rows.length ? rows.map(function(k){
+        var already = !!inQ[k.id], on = already || !!__tpSel[k.id];
+        var loc = [k.location, (k.locationNumber && k.locationNumber !== 'Unspecified') ? k.locationNumber : ''].filter(function(x){ return x && x !== 'Unspecified'; }).join(' \u00b7 ');
+        var state = already ? '<span class="badge badge-warning">in list</span>' : (k.tagPrintedDate ? ('<span class="badge badge-success">printed ' + escapeHtml(k.tagPrintedDate) + '</span>') : '<span class="badge badge-warning">not printed</span>');
+        return '<label style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);' + (already ? 'opacity:.55;' : 'cursor:pointer;') + '">'
+            + '<input type="checkbox" style="width:auto;" data-kid="' + escapeAttr(k.id) + '"' + (on ? ' checked' : '') + (already ? ' disabled' : '') + ' onchange="toggleTagPick(this)">'
+            + '<span class="cell-mono" style="min-width:96px;font-weight:600;">' + escapeHtml(k.id) + '</span>'
+            + '<span style="flex:1;min-width:0;">' + escapeHtml(k.description || '') + (loc ? ('<span style="color:var(--text-secondary);font-size:.85em;"> \u00b7 ' + escapeHtml(loc) + '</span>') : '') + '</span>'
+            + state + '</label>';
+    }).join('') : '<div style="padding:18px;text-align:center;color:var(--text-secondary);">No keys match.</div>';
+    _updatePickerCount();
+}
+function toggleTagPick(el){
+    var id = el.getAttribute('data-kid');
+    if(el.checked) __tpSel[id] = true; else delete __tpSel[id];
+    _updatePickerCount();
+}
+function tagPickAll(on){
+    var inQ = {}; _loadTagQueue().forEach(function(it){ if(it.kind === 'key') inQ[it.code] = true; });
+    _pickerKeys().forEach(function(k){ if(inQ[k.id]) return; if(on) __tpSel[k.id] = true; else delete __tpSel[k.id]; });
+    renderTagPicker();
+}
+function showTagPicker(){
+    __tpSel = {};
+    var ex = document.getElementById('tagPickerModal'); if(ex) ex.remove();
+    var cabOpts = (appData.cabinets || []).map(function(c){ return '<option value="' + escapeAttr(c.name) + '">' + escapeHtml(c.name) + '</option>'; }).join('');
+    var modal = document.createElement('div');
+    modal.className = 'modal show'; modal.id = 'tagPickerModal';
+    modal.innerHTML =
+        '<div class="modal-content" style="max-width:760px;">'
+        + '<div class="modal-header"><h3 class="modal-title">Add keys to the print list</h3><button class="modal-close" onclick="closeTagPicker()">\u00d7</button></div>'
+        + '<div class="modal-body">'
+        + '<div class="form-row">'
+        + '<div class="form-group" style="flex:2;"><input type="text" id="tpSearch" class="form-input" placeholder="Search ID, description, cabinet, technician\u2026" oninput="renderTagPicker()"></div>'
+        + '<div class="form-group"><select id="tpStatus" class="form-select" onchange="renderTagPicker()"><option value="all">Any tag status</option><option value="untagged">Not printed yet</option><option value="tagged">Already printed</option></select></div>'
+        + '<div class="form-group"><select id="tpCab" class="form-select" onchange="renderTagPicker()"><option value="">All cabinets</option>' + cabOpts + '</select></div>'
+        + '</div>'
+        + '<div style="display:flex;gap:8px;align-items:center;margin:2px 0 8px;"><button class="btn btn-sm btn-secondary" onclick="tagPickAll(true)">Select all shown</button><button class="btn btn-sm btn-secondary" onclick="tagPickAll(false)">Clear</button><span id="tpCount" style="margin-left:auto;font-size:.9em;color:var(--text-secondary);"></span></div>'
+        + '<div id="tpList" style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:8px;"></div>'
+        + '</div>'
+        + '<div class="modal-footer"><button class="btn btn-secondary" onclick="closeTagPicker()">Cancel</button><button class="btn btn-primary" id="tpAddBtn" onclick="addPickedToTagQueue()">Add to list</button></div>'
+        + '</div>';
+    document.body.appendChild(modal);
+    renderTagPicker();
+    var s = document.getElementById('tpSearch'); if(s && s.focus) s.focus();
+}
+function closeTagPicker(){ var m = document.getElementById('tagPickerModal'); if(m) m.remove(); __tpSel = {}; }
+function addPickedToTagQueue(){
+    var ids = Object.keys(__tpSel);
+    if(ids.length === 0){ showAlert('Tick at least one key', 'error'); return; }
+    closeTagPicker();
+    addKeysToTagQueue(ids);
+}
+
+/* ---- custom tags: not tied to a key record ---- */
+function _splitCustomLine(line){
+    var hasTab = line.indexOf('\t') !== -1, hasBar = line.indexOf('|') !== -1;
+    var parts = (hasTab ? line.split('\t') : (hasBar ? line.split('|') : line.split(','))).map(function(p){ return p.trim(); });
+    var code = parts[0], copies = '';
+    if(parts.length >= 3 && /^\d{1,2}$/.test(parts[parts.length - 1])){ copies = parts.pop(); }
+    return { code:code, info:parts.slice(1).join(hasTab ? '\t' : (hasBar ? '|' : ', ')), copies:copies };
+}
+function _parseCustomTag(code, info, copies){
+    var c = normalizeKeyId(code);
+    if(!c) return { error:'The barcode value is empty' };
+    if(c.length > 30) return { error:'\u201c' + c.slice(0, 12) + '\u2026\u201d is longer than 30 characters' };
+    if(!/^[A-Z0-9][A-Z0-9._\/-]*$/.test(c)) return { error:'\u201c' + c + '\u201d \u2014 use only letters, numbers and - _ . /' };
+    return { item:{ kind:'custom', code:c, additional:String(info || '').trim().slice(0, 40), copies:_clampInt(copies, 1, 50, 1) } };
+}
+function showCustomTagModal(){
+    var ex = document.getElementById('customTagModal'); if(ex) ex.remove();
+    var modal = document.createElement('div');
+    modal.className = 'modal show'; modal.id = 'customTagModal';
+    modal.innerHTML =
+        '<div class="modal-content" style="max-width:520px;">'
+        + '<div class="modal-header"><h3 class="modal-title">Custom tag</h3><button class="modal-close" onclick="closeCustomTagModal()">\u00d7</button></div>'
+        + '<div class="modal-body">'
+        + '<p style="color:var(--text-secondary);font-size:.9em;line-height:1.5;margin-bottom:12px;">For tags that are not tied to a key record \u2014 spares, keys not added yet, or special labels. The barcode value is what a scan reads.</p>'
+        + '<div class="form-group"><label class="form-label">Barcode value *</label><input type="text" id="ctCode" class="form-input" maxlength="30" placeholder="e.g. SPARE-01"></div>'
+        + '<div class="form-group"><label class="form-label">Text under the barcode (optional)</label><input type="text" id="ctInfo" class="form-input" maxlength="40" placeholder="e.g. Spare gate key"></div>'
+        + '<div class="form-group"><label class="form-label">Copies</label><input type="number" id="ctCopies" class="form-input" value="1" min="1" max="50" style="max-width:120px;"></div>'
+        + '<details style="margin-top:6px;"><summary style="cursor:pointer;font-weight:600;font-size:.9em;">Add several at once</summary>'
+        + '<textarea id="ctBulk" class="form-textarea" rows="5" placeholder="SPARE-01, Spare gate key, 2&#10;SPARE-02, Spare shed key" style="margin-top:8px;"></textarea>'
+        + '<div style="font-size:.8em;color:var(--text-secondary);margin-top:4px;">One per line: barcode value, text, copies (comma, tab or | between). Text and copies are optional. Values follow the same rules as a Key ID.</div></details>'
+        + '</div>'
+        + '<div class="modal-footer"><button class="btn btn-secondary" onclick="closeCustomTagModal()">Cancel</button><button class="btn btn-primary" onclick="addCustomTagsFromForm()">Add to list</button></div>'
+        + '</div>';
+    document.body.appendChild(modal);
+    var c = document.getElementById('ctCode'); if(c && c.focus) c.focus();
+}
+function closeCustomTagModal(){ var m = document.getElementById('customTagModal'); if(m) m.remove(); }
+function addCustomTagsFromForm(){
+    var g = function(id){ return document.getElementById(id) || {}; };
+    var rows = [];
+    if((g('ctCode').value || '').trim()){ rows.push({ code:g('ctCode').value, info:g('ctInfo').value, copies:g('ctCopies').value }); }
+    String(g('ctBulk').value || '').split(/\r?\n/).forEach(function(line){
+        line = line.trim(); if(!line) return;
+        rows.push(_splitCustomLine(line));
+    });
+    if(rows.length === 0){ showAlert('Enter a barcode value', 'error'); return; }
+    var items = [], errs = [];
+    rows.forEach(function(r){ var res = _parseCustomTag(r.code, r.info, r.copies); if(res.error) errs.push(res.error); else items.push(res.item); });
+    if(errs.length){ showAlert(errs[0] + (errs.length > 1 ? (' (and ' + (errs.length - 1) + ' more)') : '') + ' \u2014 nothing was added', 'error'); return; }
+    closeCustomTagModal();
+    addCustomTagsToQueue(items);
+}
+
 window.confirmTagBatch = confirmTagBatch;
 window.reprintTagBatch = reprintTagBatch;
 window.reprintFromPrompt = reprintFromPrompt;
 window.closeTagConfirm = closeTagConfirm;
 window.clearTagStatusForScope = clearTagStatusForScope;
 window.setKeyTagPrinted = setKeyTagPrinted;
+window.showTagPicker = showTagPicker;
+window.closeTagPicker = closeTagPicker;
+window.addCustomTagsFromForm = addCustomTagsFromForm;
+window.printTagQueue = printTagQueue;
+
+// ===================== v2.14.0: cabinet picker in the Add / Edit Key form =====================
+function _kcCabinets(){ return (appData.cabinets || []).filter(function(c){ return c && c.name; }); }
+function populateKeyCabinetSelect(){
+    var sel = document.getElementById('keyCabinetSelect'); if(!sel) return;
+    var txt = document.getElementById('keylocation');
+    var cabs = _kcCabinets();
+    if(cabs.length === 0){ sel.style.display = 'none'; sel.innerHTML = ''; if(txt) txt.style.display = ''; return; }    // no cabinets yet: plain text box as before
+    var modal = document.getElementById('addKeyModal');
+    var editId = modal ? modal.getAttribute('data-edit-id') : null;
+    var keys = getKeys();
+    var editing = editId ? keys.find(function(k){ return k.id === editId; }) : null;
+    var current = editing ? editing.location : '';
+    sel.innerHTML = '<option value="">\u2014 Select a cabinet \u2014</option>'
+        + cabs.map(function(c){
+            var used = keys.filter(function(k){ return k.location === c.name; }).length;
+            var cap = parseInt(c.capacity, 10) || 0;
+            var full = cap > 0 && used >= cap && c.name !== current;
+            return '<option value="' + escapeAttr(c.name) + '"' + (full ? ' disabled' : '') + '>' + escapeHtml(c.name) + ' (' + used + (cap ? ('/' + cap) : '') + ' keys' + (full ? ', full' : '') + ')</option>';
+        }).join('')
+        + '<option value="__other__">Other / not in a cabinet\u2026</option>';
+    sel.style.display = '';
+}
+function syncKeyCabinetSelect(){
+    var sel = document.getElementById('keyCabinetSelect'), txt = document.getElementById('keylocation');
+    if(!sel || !txt || sel.style.display === 'none') return;
+    var v = (txt.value || '').trim();
+    if(!v || v === 'Unspecified'){ sel.value = ''; txt.style.display = 'none'; }      // 'Unspecified' is the app's placeholder, not a place
+    else if(_kcCabinets().some(function(c){ return c.name === v; })){ sel.value = v; txt.style.display = 'none'; }
+    else { sel.value = '__other__'; txt.style.display = ''; }
+}
+function suggestHookForCabinet(name){
+    var hook = document.getElementById('keylocationNumber'); if(!hook) return;
+    if(hook.value && hook.getAttribute('data-auto') !== '1') return;      // never overwrite something you typed
+    var cab = _kcCabinets().find(function(c){ return c.name === name; }); if(!cab) return;
+    var modal = document.getElementById('addKeyModal');
+    var editId = modal ? modal.getAttribute('data-edit-id') : '';
+    var used = getKeys().filter(function(k){ return k.location === name && k.id !== editId; }).map(function(k){
+        var m = k.locationNumber ? String(k.locationNumber).match(/\d+/) : null; return m ? parseInt(m[0], 10) : 0;
+    }).filter(function(n){ return n > 0; });
+    var next = findNextAvailableNumber(used, parseInt(cab.capacity, 10) || 50);
+    hook.value = 'Hook ' + String(next).padStart(2, '0');
+    hook.setAttribute('data-auto', '1');
+}
+function onKeyCabinetPick(){
+    var sel = document.getElementById('keyCabinetSelect'), txt = document.getElementById('keylocation');
+    if(!sel || !txt) return;
+    var v = sel.value;
+    if(v === '__other__'){ txt.style.display = ''; txt.value = ''; if(txt.focus) txt.focus(); return; }
+    txt.value = v; txt.style.display = 'none';
+    if(v) suggestHookForCabinet(v);
+}
+
+// ===================== v2.14.0: test data (Settings) =====================
+var TEST_ARRAYS = ['keys', 'technicians', 'cabinets', 'loans', 'customers', 'sites'];
+function _testCounts(){
+    var c = { total:0 };
+    TEST_ARRAYS.forEach(function(a){ c[a] = (appData[a] || []).filter(function(r){ return r && r.isTest === true; }).length; c.total += c[a]; });
+    return c;
+}
+function _testSummaryText(c){ return c.keys + ' keys \u00b7 ' + c.technicians + ' technicians \u00b7 ' + c.cabinets + ' cabinets \u00b7 ' + c.loans + ' loans \u00b7 ' + c.customers + ' customers \u00b7 ' + c.sites + ' sites'; }
+function _testDataStatusHtml(){
+    var c = _testCounts();
+    var style = c.total ? 'background:#fffbeb;border:1px solid #fcd34d;color:#92400e;' : 'background:var(--bg-secondary, #f3f4f6);border:1px solid var(--border);color:var(--text-secondary);';
+    return '<div id="testDataStatus" style="' + style + 'border-radius:8px;padding:10px 12px;font-size:.9em;">' + (c.total ? ('\u26a0\ufe0f Test data is loaded: ' + _testSummaryText(c)) : 'No test data loaded.') + '</div>';
+}
+function updateTestDataChip(){
+    var el = document.getElementById('testDataChip'); if(!el) return;
+    el.style.display = _testCounts().total ? '' : 'none';
+}
+function _buildTestData(){
+    var dOff = function(n){ var x = new Date(); x.setDate(x.getDate() + n); return x.toISOString().split('T')[0]; };
+    var tOff = function(n){ var x = new Date(); x.setDate(x.getDate() + n); return x.toISOString(); };
+    var pad = function(n, w){ return String(n).padStart(w || 3, '0'); };
+    var techDefs = [['Alex Carter', 'Field Operations', 'Senior', 'Active'], ['Jordan Lee', 'Rigging', 'Expert', 'Active'], ['Priya Nair', 'Electrical', 'Senior', 'Active'],
+                    ['Sam Wilson', 'Field Operations', 'Intermediate', 'Active'], ['Taylor Brooks', 'Civil', 'Senior', 'Active'], ['Chris Morgan', 'Rigging', 'Intermediate', 'On Leave']];
+    var techs = techDefs.map(function(t, i){
+        return { id:'TEST-TECH-' + (i + 1), employeeId:'TEST-EMP-' + pad(i + 1), name:t[0] + ' (Test)', email:t[0].toLowerCase().replace(' ', '.') + '@example.com', phone:'0400 000 0' + pad(i + 1, 2),
+                 department:t[1], status:t[3], hireDate:dOff(-(400 + i * 120)), certLevel:t[2], skills:'Site access, Rigging, Electrical safety', areas:'Test region', assignedKeys:0, notes:'Test data', isTest:true };
+    });
+    var cabs = [
+        { id:'TEST-CAB-1', name:'Test Cabinet A - Sydney Office', location:'Level 2, Room 204', capacity:20, description:'Test data cabinet', createdDate:dOff(-300), lastAudit:dOff(-40), isTest:true },
+        { id:'TEST-CAB-2', name:'Test Cabinet B - Hills Depot', location:'Workshop, Bay 3', capacity:15, description:'Test data cabinet', createdDate:dOff(-280), lastAudit:dOff(-75), isTest:true },
+        { id:'TEST-CAB-3', name:'Test Cabinet C - Newcastle', location:'Reception', capacity:12, description:'Test data cabinet', createdDate:dOff(-200), lastAudit:null, isTest:true }
+    ];
+    var descs = ['Main gate', 'Equipment shed', 'Generator room', 'Tower base door', 'Comms hut', 'Antenna compound', 'Roof access', 'Plant room', 'Switch room', 'Fuel store', 'Site office', 'Battery room',
+                 'Mast ladder lock', 'Front gate padlock', 'Rear gate', 'Server rack 1', 'UPS room', 'Meter box', 'Cable pit', 'Air-con enclosure', 'Loading dock', 'Carpark gate',
+                 'Stair door L2', 'Riser cupboard', 'Storeroom', 'Workshop', 'Tool cage', 'Vehicle bay', 'East fence gate', 'West fence gate'];
+    var assign = { 1:0, 8:0, 13:0, 2:1, 4:1, 17:1, 3:2, 14:2, 23:2, 6:3, 19:3, 28:3, 10:4, 21:4, 25:4, 12:5, 24:5, 30:5 };   // key no. -> technician
+    var onLoan = { 5:1, 9:1, 15:1, 7:1, 11:1, 16:1 };
+    var cabOf = function(n){ return n <= 12 ? 0 : (n <= 22 ? 1 : 2); };
+    var hookOf = function(n){ return n <= 12 ? n : (n <= 22 ? n - 12 : n - 22); };
+    var keys = descs.map(function(ds, idx){
+        var n = idx + 1, ti = assign[n], cab = cabs[cabOf(n)];
+        var key = { id:'TEST-' + pad(n), description:ds, location:cab.name, locationNumber:'Hook ' + String(hookOf(n)).padStart(2, '0'), keyNumber:'TK' + pad(n, 2), keySN:String(100 + n * 3),
+                    assignedTechnician:(ti !== undefined ? techs[ti].name : 'Unassigned'), assignedDate:(ti !== undefined ? dOff(-(8 + n)) : null), available:!onLoan[n], isTest:true };
+        if(ti !== undefined){ key.assignmentHistory = [{ action:'assigned', toTechnician:techs[ti].name, date:tOff(-(8 + n)), performedBy:'Test Data' }]; techs[ti].assignedKeys++; }
+        if(n <= 12){ key.tagPrintedDate = dOff(-30); key.tagPrintedBy = 'Test Data'; }
+        return key;
+    });
+    // one key that has changed hands, so key history and the mobile activity log have something to show
+    keys[3].assignmentHistory = [{ action:'assigned', toTechnician:techs[0].name, date:tOff(-30), performedBy:'Test Data' },
+                                 { action:'transferred', fromTechnician:techs[0].name, toTechnician:techs[1].name, reason:'Shift change', date:tOff(-9), performedBy:'Test Data' }];
+    keys[3].assignedDate = dOff(-9);
+    var custs = [{ n:'Dana Whitfield', c:'Northside Electrical', e:'dana.whitfield@example.com', p:'0400 100 201' }, { n:'Marcus Bell', c:'Harbour Rigging Co', e:'marcus.bell@example.com', p:'0400 100 202' },
+                 { n:'Elena Rossi', c:'Blue Ridge Security', e:'elena.rossi@example.com', p:'0400 100 203' }, { n:'Tom Nguyen', c:'Metro Cabling Services', e:'tom.nguyen@example.com', p:'0400 100 204' }];
+    var sites = [{ n:'Alpha Hill Tower (Test)', no:'TS-001', a:'1 Example Road, Sydney NSW 2000' }, { n:'Bravo Point Exchange (Test)', no:'TS-002', a:'2 Example Street, Parramatta NSW 2150' },
+                 { n:'Charlie Ridge Hut (Test)', no:'TS-003', a:'3 Example Lane, Newcastle NSW 2300' }, { n:'Delta Park Depot (Test)', no:'TS-004', a:'4 Example Avenue, Castle Hill NSW 2154' }];
+    var purposes = ['Routine maintenance', 'Antenna inspection', 'Power works', 'Security patrol'];
+    // [key no., customer, site, loan day, due day, returned day (null = still out), reminders sent]
+    var loanDefs = [[5, 0, 0, -3, 4, null], [9, 1, 1, -1, 6, null], [15, 2, 2, 0, 9, null],                                   // out, on time
+                    [7, 3, 3, -9, -2, null], [11, 0, 1, -14, -6, null, 1], [16, 1, 2, -25, -15, null, 2],                       // overdue
+                    [18, 2, 0, -50, -43, -44], [20, 3, 1, -40, -33, -35], [22, 0, 3, -33, -26, -24],                           // returned (one late)
+                    [26, 1, 0, -21, -14, -14], [27, 2, 2, -12, -5, -6], [29, 3, 3, -8, -1, -2]];
+    var loans = loanDefs.map(function(L, i){
+        var cu = custs[L[1]], st = sites[L[2]], kr = keys[L[0] - 1], returned = L[5] !== null;
+        var loan = { id:'TEST-LOAN-' + pad(i + 1, 2), keyId:kr.id, customerName:cu.n, customerCompany:cu.c, customerEmail:cu.e, customerPhone:cu.p, siteName:st.n, siteNumber:st.no,
+                     siteAccessRequestNumber:'SAR-TEST-' + pad(i + 1), accessPurpose:purposes[i % purposes.length], loanType:'Temporary', loanDate:dOff(L[3]), expectedReturnDate:dOff(L[4]),
+                     loanComments:'Test loan', status:(returned ? 'returned' : 'active'), createdBy:'Test Data', createdAt:tOff(L[3]), isTest:true };
+        if(returned){ loan.actualReturnDate = dOff(L[5]); loan.returnToName = techs[i % 5].name; loan.returnLocation = kr.location; loan.returnNotes = ''; loan.returnRecordedBy = 'Test Data'; }
+        if(L[6]){ loan.reminderCount = L[6]; loan.lastReminderDate = tOff(-3); }
+        return loan;
+    });
+    var customers = custs.map(function(c, i){ return { id:'TEST-CUST-' + (i + 1), name:c.n, email:c.e, phone:c.p, company:c.c, notes:'Test data', isTest:true }; });
+    var siteRecs = sites.map(function(s, i){ return { id:'TEST-SITE-' + (i + 1), name:s.n, number:s.no, address:s.a, notes:'Test data', isTest:true }; });
+    return { keys:keys, technicians:techs, cabinets:cabs, loans:loans, customers:customers, sites:siteRecs };
+}
+function _testCollisions(td){
+    var real = function(arr){ return (arr || []).filter(function(r){ return !(r && r.isTest === true); }); };
+    var clash = [], m;
+    m = {}; real(appData.keys).forEach(function(r){ m[r.id] = 1; }); td.keys.forEach(function(k){ if(m[k.id]) clash.push(k.id); });
+    m = {}; real(appData.technicians).forEach(function(r){ m[r.id] = 1; m[r.name] = 1; }); td.technicians.forEach(function(t){ if(m[t.id] || m[t.name]) clash.push(t.name); });
+    m = {}; real(appData.cabinets).forEach(function(r){ m[r.id] = 1; m[r.name] = 1; }); td.cabinets.forEach(function(c){ if(m[c.id] || m[c.name]) clash.push(c.name); });
+    m = {}; real(appData.loans).forEach(function(r){ m[r.id] = 1; }); td.loans.forEach(function(l){ if(m[l.id]) clash.push(l.id); });
+    return clash;
+}
+function _removeTestRecords(){
+    var isT = function(r){ return r && r.isTest === true; };
+    var testKeyIds = {}, techNames = {}, cabNames = {}, fixed = 0;
+    (appData.keys || []).forEach(function(k){ if(isT(k)) testKeyIds[k.id] = true; });
+    (appData.technicians || []).forEach(function(t){ if(isT(t)) techNames[t.name] = true; });
+    (appData.cabinets || []).forEach(function(c){ if(isT(c)) cabNames[c.name] = true; });
+    appData.keys = (appData.keys || []).filter(function(k){ return !isT(k); });
+    appData.loans = (appData.loans || []).filter(function(l){ return !isT(l) && !testKeyIds[l.keyId]; });
+    appData.technicians = (appData.technicians || []).filter(function(t){ return !isT(t); });
+    appData.cabinets = (appData.cabinets || []).filter(function(c){ return !isT(c); });
+    appData.customers = (appData.customers || []).filter(function(c){ return !isT(c); });
+    appData.sites = (appData.sites || []).filter(function(s){ return !isT(s); });
+    // real records that were pointed at test records while you were trying things out are detached, not deleted
+    appData.keys.forEach(function(k){
+        if(techNames[k.assignedTechnician]){ k.assignedTechnician = 'Unassigned'; k.assignedDate = null; fixed++; }
+        if(cabNames[k.location]){ k.location = 'Unspecified'; k.locationNumber = 'Unspecified'; fixed++; }
+    });
+    _saveTagQueue(_loadTagQueue().filter(function(it){ return it.kind === 'custom' || !testKeyIds[it.code]; }));
+    return { fixed:fixed };
+}
+function _refreshAfterTestData(){
+    updateDisplay();
+    updateTestDataChip();
+    if(currentPage === 'settings' && typeof loadPageContent === 'function') loadPageContent('settings');
+}
+function _applyTestData(td){
+    var clash = _testCollisions(td);
+    if(clash.length){ showAlert('Cannot load test data: a real record already uses \u201c' + clash[0] + '\u201d', 'error'); return; }
+    _removeTestRecords();
+    td.keys.forEach(function(r){ appData.keys.push(r); });
+    td.technicians.forEach(function(r){ appData.technicians.push(r); });
+    td.cabinets.forEach(function(r){ appData.cabinets.push(r); });
+    td.loans.forEach(function(r){ appData.loans.push(r); });
+    td.customers.forEach(function(r){ getCustomers().push(r); });
+    td.sites.forEach(function(r){ _sites().push(r); });
+    markDataChanged();
+    _refreshAfterTestData();
+    showAlert('Test data loaded (' + td.keys.length + ' keys, ' + td.loans.length + ' loans)', 'success');
+}
+function loadTestData(){
+    var had = _testCounts();
+    var td = _buildTestData();
+    var add = { keys:td.keys.length, technicians:td.technicians.length, cabinets:td.cabinets.length, loans:td.loans.length, customers:td.customers.length, sites:td.sites.length };
+    var msg = (had.total ? 'Test data is already loaded. Replace it with a fresh copy?\n\n' : 'Load a set of test data?\n\n')
+        + 'Adds: ' + _testSummaryText(add) + '.\n\n'
+        + 'Everything is marked as test data (IDs start with TEST-). Your real keys, technicians, loans and settings are NOT changed, and \u201cRemove test data\u201d takes it all out again. A safety snapshot is saved first.';
+    if(!confirm(msg)) return;
+    takeSafetySnapshot('before Load test data').then(function(){ _applyTestData(td); });
+}
+function removeTestData(){
+    var c = _testCounts();
+    if(!c.total){ showAlert('There is no test data to remove', 'info'); return; }
+    if(!confirm('Remove all test data?\n\n' + _testSummaryText(c) + '.\n\nAnything that points at test records (loans on test keys, real keys assigned to a test technician or placed in a test cabinet) is cleaned up too. Your real data is kept. A safety snapshot is saved first.')) return;
+    takeSafetySnapshot('before Remove test data').then(function(){
+        var r = _removeTestRecords();
+        markDataChanged();
+        _refreshAfterTestData();
+        showAlert('Test data removed' + (r.fixed ? (' (' + r.fixed + ' of your records were detached from test records)') : ''), 'success');
+    });
+}
+window.loadTestData = loadTestData;
+window.removeTestData = removeTestData;
+
 
 
 // Make functions globally accessible
