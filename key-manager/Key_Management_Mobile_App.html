@@ -779,6 +779,7 @@
         // Shared localStorage key (same as desktop app)
         const STORAGE_KEY = 'keyManagerData';
         const MOBILE_SETTINGS_KEY = 'KEYTECH_MOBILE_SETTINGS';
+        const MOBILE_ACTIVITY_KEY = 'KEYTECH_MOBILE_ACTIVITY';
         
         // Current technician
         let currentTech = {
@@ -818,9 +819,10 @@
                     currentTech = JSON.parse(mobileSettings);
                 }
                 
-                // Initialize activity from desktop if not exists
-                if (!appData.activity) {
-                    appData.activity = [];
+                // Restore this phone's activity log (it used to be lost on every reload)
+                if (!appData.activity || appData.activity.length === 0) {
+                    try { appData.activity = JSON.parse(localStorage.getItem(MOBILE_ACTIVITY_KEY) || '[]'); }
+                    catch (err) { appData.activity = []; }
                 }
                 
                 updateDisplay();
@@ -882,6 +884,7 @@
             if (appData.activity.length > 100) {
                 appData.activity = appData.activity.slice(-100);
             }
+            persistActivity();
         }
 
         // Update technician profile display
@@ -1024,11 +1027,7 @@
             const availableKeys = myKeys.filter(k => k.available);
             const onLoanKeys = myKeys.filter(k => !k.available);
             
-            const todayActivity = (appData.activity || []).filter(a => {
-                const actDate = new Date(a.timestamp).toDateString();
-                const today = new Date().toDateString();
-                return actDate === today && a.techName === currentTech.name;
-            });
+            const todayActivity = getActivityFeed().filter(a => new Date(a.timestamp).toDateString() === new Date().toDateString());
             
             document.getElementById('myKeysCount').textContent = myKeys.length;
             document.getElementById('todayActivityCount').textContent = todayActivity.length;
@@ -1036,10 +1035,7 @@
             document.getElementById('onLoanCount').textContent = onLoanKeys.length;
             
             // Recent activity
-            const recentActivity = (appData.activity || [])
-                .filter(a => a.techName === currentTech.name)
-                .slice(-5)
-                .reverse();
+            const recentActivity = getActivityFeed().slice(-5).reverse();
             
             const activityHtml = recentActivity.map(a => `
                 <div class="activity-item">
@@ -1105,10 +1101,7 @@
                 return;
             }
             
-            const myActivity = (appData.activity || [])
-                .filter(a => a.techName === currentTech.name)
-                .slice(-20)
-                .reverse();
+            const myActivity = getActivityFeed().slice(-20).reverse();
             
             const activityHtml = myActivity.map(a => `
                 <div class="activity-item">
@@ -1426,7 +1419,54 @@
             showNotification('Sync completed successfully', 'success');
         }
 
-        // ===== Key tag scanning (v2.13.0): camera (BarcodeDetector, ZXing fallback) + typed / Bluetooth-scanner entry =====
+        // ===== Activity log (v2.13.1): survives reloads and is built from each key's own history, so giver, receiver and desktop changes all show =====
+        function escText(v) {
+            return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        function persistActivity() {
+            try { localStorage.setItem(MOBILE_ACTIVITY_KEY, JSON.stringify((appData.activity || []).slice(-100))); } catch (e) { /* storage full or blocked */ }
+        }
+
+        function custodyActivity(key, h, me) {
+            const id = escText(key.id);
+            const who = v => escText(v || 'Unassigned');
+            const from = h.fromTechnician || h.previousTechnician || '';
+            const to = h.toTechnician || '';
+            const by = h.performedBy || '';
+            const note = (by && by !== me) ? ' (recorded by ' + escText(by) + ')' : '';
+            let type = null, msg = '';
+            if (h.action === 'transferred' || h.action === 'reassigned') {
+                if (to === me) { type = 'key_received'; msg = id + ' received from ' + who(from) + note; }
+                else if (from === me) { type = 'key_transfer'; msg = id + ' transferred to ' + who(to) + note; }
+                else if (by === me) { type = 'key_transfer'; msg = id + ' moved from ' + who(from) + ' to ' + who(to); }
+            } else if (h.action === 'assigned') {
+                if (to === me) { type = 'key_assigned'; msg = id + ' assigned to you' + ((by && by !== me) ? ' by ' + escText(by) : ''); }
+                else if (by === me) { type = 'key_assigned'; msg = id + ' assigned to ' + who(to); }
+            } else if (h.action === 'unassigned') {
+                if (from === me || by === me) { type = 'key_returned'; msg = id + ' returned to ' + escText(h.returnedToCabinet || 'the cabinet') + (from !== me ? ' (from ' + who(from) + ')' : ''); }
+            } else if (h.action === 'relocated') {
+                if (by === me) { type = 'key_moved'; msg = id + ' moved from ' + escText(h.from) + ' to ' + escText(h.to); }
+            }
+            if (!type || !h.date) return null;
+            return { id: 'h-' + key.id + '-' + h.date + '-' + type, type: type, message: msg, timestamp: h.date, techName: me, keyId: key.id };
+        }
+
+        function getActivityFeed() {
+            const me = currentTech.name;
+            if (!me) return [];
+            // things logged on this phone (status updates...); transfers come from the key history instead, which is the real record
+            const logged = (appData.activity || []).filter(a => a.techName === me && a.type !== 'key_transfer');
+            const custody = [];
+            (appData.keys || []).forEach(k => (k.assignmentHistory || []).forEach(h => {
+                const e = custodyActivity(k, h, me);
+                if (e) custody.push(e);
+            }));
+            return logged.concat(custody).sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+        }
+
+        
+// ===== Key tag scanning (v2.13.0): camera (BarcodeDetector, ZXing fallback) + typed / Bluetooth-scanner entry =====
 let scannerStream = null;
         let scannerTimer = null;
         let scannerDetector = null;
@@ -1586,7 +1626,6 @@ let scannerStream = null;
             });
             key.assignedTechnician = currentTech.name;
             key.assignedDate = new Date().toISOString().split('T')[0];
-            addActivity('key_transfer', `${key.id} taken over from ${hadHolder ? prev : 'Unassigned'} by ${currentTech.name} (scanned)`, key.id);
             updateSyncStatus('syncing');
             saveData();
             updateDisplay();
@@ -1635,9 +1674,16 @@ let scannerStream = null;
         window.addEventListener('storage', (e) => {
             if (e.key === STORAGE_KEY) {
                 try {
-                    appData = JSON.parse(e.newValue);
+                    const incoming = JSON.parse(e.newValue) || {};
+                    // merge only the shared data - replacing appData wholesale wiped this phone's activity log on every save
+                    appData.keys = incoming.keys || [];
+                    appData.technicians = incoming.technicians || [];
+                    appData.loans = incoming.loans || [];
+                    appData.sites = incoming.sites || [];
+                    appData.cabinets = incoming.cabinets || [];
                     updateDisplay();
-                    showNotification('Data synced from desktop', 'success');
+                    // saveData() re-fires this event at this page itself; only announce changes that came from elsewhere
+                    if (e.url !== window.location.href) showNotification('Data synced from desktop', 'success');
                 } catch (error) {
                     console.error('Storage event error:', error);
                 }
