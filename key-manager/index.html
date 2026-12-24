@@ -1102,7 +1102,134 @@
                 grid-template-columns: 1fr;
             }
         }
+
+        /* ===== v2.15.0: pages that fit a phone =====
+           html.phone is set by applyViewMode(): Auto follows the screen width, or choose Phone / Desktop in Settings > Display. */
+        .main-container { min-width:0; }
+        /* desktop header: when the screen is too narrow for title + chips + buttons, the subtitle wraps first (as it always did);
+           only if that is not enough do the chips wrap onto a second row - instead of pushing the whole page sideways */
+        .header-left { min-width:0; }
+        .header-left > div:first-child { flex-shrink:1000; }
+        .header-chips { display:flex; align-items:center; flex-wrap:wrap; gap:8px 20px; min-width:0; }
+        .sidebar-backdrop { display:none; }
+        .sidebar-footer { display:none; padding:12px 16px; border-top:1px solid rgba(255,255,255,0.1); }      /* phone drawer only - the desktop sidebar keeps its full height for the menu */
+        html.phone .sidebar-footer { display:block; }
+        .sidebar-footer button { width:100%; display:flex; align-items:center; gap:8px; padding:9px 12px; background:rgba(255,255,255,0.08); color:#fff; border:1px solid rgba(255,255,255,0.18); border-radius:8px; font-size:0.88em; cursor:pointer; }
+        .sidebar-footer button:hover { background:rgba(255,255,255,0.16); }
+        .view-choice { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; margin-bottom:8px; cursor:pointer; }
+        .view-choice input { width:auto; margin-top:3px; }
+        .view-choice.on { border-color:var(--primary); background:rgba(59,130,246,0.06); }
+        .cv { min-width:0; }
+
+        html.phone { overflow-x:hidden; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+        html.phone .sidebar { width:min(84vw, 300px); height:100vh; height:100dvh; transform:translateX(-100%); transition:transform .25s; z-index:1100; box-shadow:2px 0 16px rgba(0,0,0,.3); }
+        html.phone .sidebar.open { transform:translateX(0); }
+        html.phone .sidebar-backdrop.show { display:block; position:fixed; top:0; right:0; bottom:0; left:0; background:rgba(0,0,0,.45); z-index:1090; }
+        html.phone .nav-item { padding-top:14px; padding-bottom:14px; }
+        html.phone .main-container { margin-left:0; }
+        html.phone .menu-toggle { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; margin:0; padding:0; font-size:1.6em; }
+
+        /* header: title row + chip row, instead of one long row */
+        html.phone .header { display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-areas:"nav title actions" "chips chips chips"; align-items:center; gap:6px 8px; padding:8px 10px; position:sticky; top:0; z-index:60; }
+        html.phone .menu-toggle { grid-area:nav; }
+        html.phone .header-left { display:contents; }
+        html.phone .header-left > div:first-child { grid-area:title; min-width:0; }
+        html.phone .header-left h2 { font-size:1.15em; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        html.phone .header-subtitle { display:none; }
+        html.phone .header-chips { grid-area:chips; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+        html.phone .header-actions { grid-area:actions; gap:6px; }
+        html.phone .header-actions .btn { font-size:0; padding:0; gap:0; min-width:44px; min-height:44px; justify-content:center; }
+        html.phone .header-actions .btn span { font-size:20px; line-height:1; }
+        html.phone .scan-box { display:none; }
+        html.phone .sync-status { padding:4px 9px; font-size:0.76em; }
+        html.phone .app-version-pill { padding:3px 9px; }
+        html.phone .operator-chip { padding:4px 10px; font-size:0.78em; max-width:56vw; overflow:hidden; text-overflow:ellipsis; }
+
+        /* content, cards, stats */
+        html.phone .content { padding:12px; }
+        html.phone .card { margin-bottom:12px; }
+        html.phone .card-header { padding:12px 14px; flex-wrap:wrap; gap:8px; }
+        html.phone .card-body { padding:14px; }
+        html.phone .card-title { font-size:1.02em; }
+        html.phone .stats-grid { grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px; }
+        html.phone .stat-card { padding:12px; gap:10px; }
+        html.phone .stat-icon { width:38px; height:38px; font-size:1.2em; flex-shrink:0; }
+        html.phone .stat-value { font-size:1.5em; }
+        html.phone .stat-label { font-size:0.8em; }
+        html.phone .search-section { padding:12px; margin-bottom:12px; }
+        html.phone .needs-attention { gap:10px; margin-bottom:14px; }
+        html.phone .tabs-container { margin-bottom:12px; }
+        html.phone .tabs-header { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+        html.phone .tab-button { flex:0 0 auto; padding:13px 15px; white-space:nowrap; }
+        html.phone .toolbar, html.phone .filter-bar { gap:8px; }
+        html.phone .filter-select { max-width:100%; }
+        html.phone .backup-item { flex-wrap:wrap; gap:8px; }
+        html.phone .backup-actions { width:100%; display:flex; flex-wrap:wrap; gap:6px; }
+
+        /* forms and buttons: 16px stops phones zooming into a field; 42px is a comfortable touch target */
+        html.phone .form-row { grid-template-columns:1fr; gap:0; }
+        html.phone .form-input, html.phone .form-select, html.phone .form-textarea, html.phone .search-input { font-size:16px; min-height:42px; }
+        html.phone input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), html.phone select, html.phone textarea { font-size:16px; }
+        html.phone .btn { min-height:42px; padding:10px 14px; }
+        html.phone .btn-sm { min-height:36px; padding:7px 11px; }
+        html.phone .modal-close { min-width:40px; min-height:40px; }
+
+        /* dialogs become bottom sheets */
+        html.phone .modal { align-items:flex-end; }
+        html.phone .modal-content { width:100%; max-width:none; max-height:94vh; border-radius:16px 16px 0 0; }
+        html.phone .modal-header { padding:14px 16px; }
+        html.phone .modal-body { padding:14px 16px; }
+        html.phone .modal-footer { padding:12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); flex-wrap:wrap; }
+        html.phone .modal-footer .btn { flex:1 1 auto; justify-content:center; }
+
+        /* toasts */
+        html.phone .alert { left:10px; right:10px; top:10px; }
+        html.phone .auto-save-indicator { top:auto; bottom:10px; right:10px; }
+        html.phone .undo-toast { left:12px; right:12px; bottom:14px; transform:translateY(20px); max-width:none; flex-wrap:wrap; }
+        html.phone .undo-toast.show { transform:translateY(0); }
+        html.phone .scan-toast { max-width:calc(100vw - 24px); }
+
+        /* tables become stacked cards (cells are labelled by labelTables()) */
+        html.phone .table-scroll { border:none; overflow:visible; background:transparent; }
+        html.phone .data-table, html.phone .data-table tbody, html.phone .data-table tr, html.phone .data-table td { display:block; width:100%; }
+        html.phone .data-table thead { display:none; }
+        html.phone .data-table tbody tr { background:#fff; border:1px solid var(--border); border-radius:10px; margin:0 0 10px; padding:0 0 6px; box-shadow:var(--card-shadow); overflow:hidden; }
+        html.phone .data-table tbody tr:hover { background:#fff; }
+        html.phone .data-table tbody td { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:7px 12px; border-bottom:none; text-align:right; }
+        html.phone .data-table tbody td::before { content:attr(data-label); flex:0 0 34%; max-width:34%; text-align:left; font-size:0.72em; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-secondary); padding-top:3px; }
+        html.phone .data-table tbody td[data-label=""]::before { display:none; }
+        html.phone .data-table tbody td .cv { flex:1; text-align:right; overflow-wrap:anywhere; }
+        html.phone .data-table tbody td:first-child { background:var(--bg-secondary); font-weight:700; padding-top:10px; padding-bottom:10px; margin-bottom:4px; text-align:left; }
+        html.phone .data-table tbody td:first-child::before { display:none; }
+        html.phone .data-table tbody td:first-child .cv { text-align:left; }
+        html.phone .data-table tbody td[data-label="Actions"] { flex-wrap:wrap; justify-content:flex-start; padding-top:10px; margin-top:4px; border-top:1px dashed var(--border); }
+        html.phone .data-table tbody td[data-label="Actions"]::before { display:none; }
+        html.phone .data-table tbody td[data-label="Actions"] .cv { display:flex; flex-wrap:wrap; gap:6px; text-align:left; width:100%; }
+        html.phone .data-table tbody td[data-label="Actions"] .btn { flex:1 1 auto; justify-content:center; }
+        html.phone .data-table tbody td[colspan] { display:block; text-align:center; }
+        html.phone .data-table .form-input { text-align:left; }
+
+        /* cards that put details and buttons side by side, and inline multi-column blocks */
+        html.phone .key-item { padding:12px; }
+        html.phone .key-header { flex-wrap:wrap; gap:10px; }
+        html.phone .key-header > div { min-width:0; }
+        html.phone .key-header > .row-actions { width:100%; display:flex; flex-wrap:wrap; gap:6px; }
+        html.phone .key-header > .row-actions .btn { flex:1 1 auto; justify-content:center; }
+        html.phone .key-id, html.phone .key-details { overflow-wrap:anywhere; }
+        html.phone .key-meta { flex-wrap:wrap; gap:10px; }
+        html.phone [style*="grid-template-columns: 1fr 1fr"] { grid-template-columns:1fr !important; }
+        html.phone #importSection, html.phone #exportSection { padding:20px !important; }
+
+        /* tag picker rows: id + badge on one line, description underneath */
+        html.phone #tpList label { flex-wrap:wrap; row-gap:4px; }
+        html.phone #tpList label > span:nth-child(3) { flex:1 1 100% !important; order:4; padding-left:28px; }      /* !important: the row sets flex:1 inline */
+        html.phone #tpList label > .badge { order:3; margin-left:auto; }
+
+        /* phone held sideways: little height, so the header scrolls away instead of staying pinned */
+        @media (max-height: 500px) { html.phone .header { position:static; } html.phone .modal-content { max-height:98vh; }
+                                      html.phone .sidebar-header { padding:10px 16px; } html.phone .nav-menu { padding:6px 0; } html.phone .nav-item { padding-top:9px; padding-bottom:9px; } }
     </style>
+<script id="kmViewEarly">(function(){try{var m=localStorage.getItem('keyManagerViewMode');var p=m==='phone'||(m!=='desktop'&&window.matchMedia&&window.matchMedia('(max-width: 900px), (max-height: 500px) and (max-width: 1000px)').matches);document.documentElement.classList.toggle('phone',!!p);if(m==='desktop'&&Math.min(screen.width,screen.height)<700){var v=document.querySelector('meta[name="viewport"]');if(v)v.setAttribute('content','width=1200');}}catch(e){}})();</script>
 </head>
 <body>
     <!-- Auto-Save Indicator -->
@@ -1112,6 +1239,7 @@
     </div>
 	
     <!-- Sidebar -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
     <div class="sidebar">
         <div class="sidebar-header">
             <div class="logo-section">
@@ -1183,6 +1311,7 @@
                 <span>Settings</span>
             </a>
         </nav>
+        <div class="sidebar-footer"><button type="button" id="viewModeBtn" onclick="cycleViewMode()" title="Switch between Auto, Phone and Desktop page layouts">📱 Layout: Auto</button></div>
     </div>
 
     <!-- Main Container -->
@@ -1195,6 +1324,7 @@
                     <h2>Dashboard</h2>
                     <div class="header-subtitle">Overview of key management operations</div>
                 </div>
+                <div class="header-chips">
                 <div class="sync-status" id="syncStatus">
                     <span>💾</span>
                     <span id="syncStatusText">All data saved</span>
@@ -1202,6 +1332,7 @@
                 <span class="app-version-pill" title="BAI Key Manager version"><span class="vp-dot"></span>v<span id="appVersionNum"></span></span>
                 <button type="button" class="operator-chip" id="operatorChip" onclick="showOperatorModal()" title="Who is using Key Manager? Your name is stamped on loans, returns, transfers and audits."><span>👤</span> <span id="operatorName">Set operator</span></button>
                 <button type="button" class="operator-chip" id="testDataChip" style="display:none;background:#fef3c7;border-color:#f59e0b;color:#92400e;" onclick="navigateToPage('settings')" title="Test data is loaded. Click to open Settings, where you can remove it."><span>🧪</span> Test data</button>
+                </div>
             </div>
             <div class="scan-box" title="Scan a key tag here - or just scan anywhere on the page">
                 <span>🔎</span>
@@ -1361,11 +1492,11 @@
                     <input type="date" id="assignedDate" class="form-input">
                 </div>
             </div>
+            </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" onclick="closeModal('addKeyModal')">Cancel</button>
                 <button class="btn btn-primary" id="saveKeyBtn">Add Key</button>
             </div>
-			</div>
 		</div>
 	</div>
     <!-- Loan Modal -->
@@ -1795,9 +1926,12 @@
 	/* v2.14.0: Key Tags gets a PRINT LIST (add many keys at once with a searchable picker, or custom tags that are not tied to a key;
 	   per-item copies and text; prints together, confirmed items leave the list), custom label sizes and an optional back-label page;
 	   Add/Edit Key form picks from existing cabinets and suggests the next free hook; Settings > Test Data loads/removes a marked TEST- data set. */
+	/* v2.15.0: pages fit a phone - the page no longer zooms out to ~1000px: header regrouped, drawer menu with backdrop, 2-column stat cards,
+	   tables stack into labelled cards, dialogs become bottom sheets, 16px fields / 42px touch targets. Settings > Display (and the menu button)
+	   choose Auto / Phone / Desktop sizing. */
 	// Enhanced Data Structure with Metadata
 let appData = {
-    version: '2.14.0',
+    version: '2.15.0',
     metadata: {
         lastModified: null,
         lastBackup: null,
@@ -4028,6 +4162,8 @@ function loadSettingsContent(content) {
                 </div>
 
                 <!-- General Settings -->
+                ${_viewModeSectionHtml()}
+
                 <div class="form-section">
                     <div class="form-section-title">🧪 Test Data</div>
                     <p style="font-size:.88em;color:var(--text-secondary);line-height:1.5;margin-bottom:10px;">Adds a clearly marked sample set (IDs start with <strong>TEST-</strong>) so you can try tags, scanning, transfers, loans, overdue reminders and reports without touching real records. A safety snapshot is saved first, and one click removes it all again.</p>
@@ -6382,7 +6518,7 @@ function clearStorage() {
             kmDb.del('handles', 'autosave').catch(function(){});
             localStorage.clear();
             appData = {
-                version: '2.14.0',
+                version: '2.15.0',
                 metadata: {
                     lastModified: null,
                     lastBackup: null,
@@ -6715,8 +6851,9 @@ function dispatchTableAction(scope, action, id){
         if(chip){ const p = chip.getAttribute('data-filter').split(':'); if(p[0]==='key'){ keyFilters[p[1]] = chip.getAttribute('data-val'); renderKeysTable(); } return; }
         const act = e.target.closest && e.target.closest('[data-action]');
         if(act){ const p = act.getAttribute('data-action').split(':'); dispatchTableAction(p[0], p[1], act.getAttribute('data-id')); return; }
-        if(e.target.closest && e.target.closest('#menuToggle')){ const sb = document.querySelector('.sidebar'); if(sb) sb.classList.toggle('open'); return; }
-        if(e.target.closest && e.target.closest('.nav-item') && window.innerWidth <= 768){ const sb = document.querySelector('.sidebar'); if(sb) sb.classList.remove('open'); }
+        if(e.target.closest && e.target.closest('#menuToggle')){ const sb = document.querySelector('.sidebar'); setSidebarOpen(!(sb && sb.classList.contains('open'))); return; }
+        if(e.target.id === 'sidebarBackdrop'){ setSidebarOpen(false); return; }
+        if(e.target.closest && e.target.closest('.nav-item') && document.documentElement.classList.contains('phone')){ setSidebarOpen(false); }
     });
 
     document.addEventListener('change', function(e){
@@ -6728,6 +6865,7 @@ function dispatchTableAction(scope, action, id){
 
     document.addEventListener('keydown', function(e){
         if(e.key === 'Escape'){
+            if(document.querySelector('.sidebar.open') && !document.querySelector('.modal.show')){ setSidebarOpen(false); return; }
             const open = Array.prototype.slice.call(document.querySelectorAll('.modal.show')).pop();
             if(open){ if(open.id && typeof closeModal === 'function'){ closeModal(open.id); } else { open.classList.remove('show'); } }
             return;
@@ -6806,7 +6944,7 @@ function keyComboItems(q){
         if(!ql) return true;
         return [k.id,k.description,k.location,k.locationNumber,k.keyNumber,k.keySN].map(function(x){return String(x||'').toLowerCase();}).join(' ').indexOf(ql) !== -1;
     }).slice(0, 50).map(function(k){
-        const sub = [k.location, (k.locationNumber && k.locationNumber!=='Unspecified') ? ('Hook ' + k.locationNumber) : '', (k.keySN && k.keySN!=='Unspecified') ? ('SN ' + k.keySN) : ''].filter(Boolean).join('  \u00b7  ');
+        const sub = [k.location, (k.locationNumber && k.locationNumber!=='Unspecified') ? (/^hook\b/i.test(k.locationNumber) ? k.locationNumber : ('Hook ' + k.locationNumber)) : '', (k.keySN && k.keySN!=='Unspecified') ? ('SN ' + k.keySN) : ''].filter(Boolean).join('  \u00b7  ');
         return { value:k.id, main:k.id + ' \u2014 ' + (k.description||''), sub:sub, record:k };
     });
 }
@@ -8483,6 +8621,7 @@ function findKeyById(id){
 }
 
 function initStartupExtras(){
+    try { initPhoneLayout(); } catch(e){ console.warn(e); }
     try { migrateInlineBackups(); } catch(e){ console.warn(e); }
     try { restoreAutoSaveHandle(); } catch(e){ console.warn(e); }
     try {
@@ -9434,6 +9573,104 @@ function removeTestData(){
 window.loadTestData = loadTestData;
 window.removeTestData = removeTestData;
 
+
+
+// ===================== v2.15.0: pages that fit a phone (Auto / Phone / Desktop) =====================
+var VIEW_MODE_KEY = 'keyManagerViewMode';
+var PHONE_QUERY = '(max-width: 900px), (max-height: 500px) and (max-width: 1000px)';   // phones, tablets held upright, phones held sideways
+function getViewMode(){ try{ var v = localStorage.getItem(VIEW_MODE_KEY); return (v === 'phone' || v === 'desktop') ? v : 'auto'; }catch(e){ return 'auto'; } }
+function _screenIsSmall(){ try{ return Math.min(screen.width, screen.height) < 700; }catch(e){ return false; } }
+function isPhoneLayout(){
+    var m = getViewMode();
+    if(m === 'phone') return true;
+    if(m === 'desktop') return false;
+    try{ return window.matchMedia ? window.matchMedia(PHONE_QUERY).matches : window.innerWidth <= 900; }catch(e){ return false; }
+}
+function setSidebarOpen(open){
+    var sb = document.querySelector('.sidebar'), bd = document.getElementById('sidebarBackdrop');
+    if(sb) sb.classList.toggle('open', !!open);
+    if(bd) bd.classList.toggle('show', !!open);
+}
+function _wrapCell(td){
+    if(td.getAttribute('data-cv')) return;
+    var sp = document.createElement('span'); sp.className = 'cv';
+    while(td.firstChild){ sp.appendChild(td.firstChild); }      // moves the real nodes, so buttons, inputs and typed text are kept
+    td.appendChild(sp); td.setAttribute('data-cv', '1');
+}
+function labelTables(){
+    if(!document.documentElement.classList.contains('phone')) return;
+    var tables = document.querySelectorAll('table.data-table');
+    for(var t = 0; t < tables.length; t++){
+        var heads = [], ths = tables[t].querySelectorAll('thead th');
+        for(var h = 0; h < ths.length; h++){ heads.push((ths[h].textContent || '').replace(/[\u25b2\u25bc\u2195]/g, '').replace(/\s+/g, ' ').trim()); }
+        var rows = tables[t].querySelectorAll('tbody tr');
+        for(var r = 0; r < rows.length; r++){
+            var cells = rows[r].children, col = 0;
+            for(var c = 0; c < cells.length; c++){
+                var td = cells[c]; if(td.tagName !== 'TD') continue;
+                var span = parseInt(td.getAttribute('colspan'), 10) || 1;
+                if(!td.hasAttribute('data-label')){
+                    td.setAttribute('data-label', span > 1 ? '' : (heads[col] || ''));
+                    if(span === 1) _wrapCell(td);
+                }
+                col += span;
+            }
+        }
+    }
+}
+function _viewModeStatusText(){
+    var w = 0; try{ w = window.innerWidth; }catch(e){}
+    return 'Showing the ' + (document.documentElement.classList.contains('phone') ? 'phone' : 'desktop') + ' layout' + (w ? (' (screen ' + w + ' px wide)') : '') + '.';
+}
+function _refreshViewModeUi(){
+    var m = getViewMode(), names = { auto:'Auto', phone:'Phone', desktop:'Desktop' };
+    var btn = document.getElementById('viewModeBtn'); if(btn) btn.textContent = '\ud83d\udcf1 Layout: ' + names[m];
+    var st = document.getElementById('viewModeStatus'); if(st) st.textContent = _viewModeStatusText();
+    var radios = document.querySelectorAll('input[name="viewMode"]');
+    for(var i = 0; i < radios.length; i++){
+        radios[i].checked = (radios[i].value === m);
+        var lab = radios[i].closest ? radios[i].closest('.view-choice') : null;
+        if(lab) lab.classList.toggle('on', radios[i].value === m);
+    }
+}
+function applyViewMode(){
+    var phone = isPhoneLayout();
+    document.documentElement.classList.toggle('phone', phone);
+    // "Desktop" on a small screen asks the browser for a desktop-width page (like "Request desktop site"); otherwise use the device width
+    var meta = document.querySelector('meta[name="viewport"]');
+    if(meta){ meta.setAttribute('content', (getViewMode() === 'desktop' && _screenIsSmall()) ? 'width=1200' : 'width=device-width, initial-scale=1.0'); }
+    if(phone){ labelTables(); } else { setSidebarOpen(false); }
+    _refreshViewModeUi();
+}
+function setViewMode(mode){
+    try{ localStorage.setItem(VIEW_MODE_KEY, (mode === 'phone' || mode === 'desktop') ? mode : 'auto'); }catch(e){}
+    applyViewMode();
+}
+function cycleViewMode(){ var order = ['auto', 'phone', 'desktop']; setViewMode(order[(order.indexOf(getViewMode()) + 1) % 3]); }
+function _viewModeSectionHtml(){
+    var m = getViewMode();
+    var opt = function(v, title, desc){
+        return '<label class="view-choice' + (m === v ? ' on' : '') + '"><input type="radio" name="viewMode" value="' + v + '"' + (m === v ? ' checked' : '') + ' onchange="setViewMode(\'' + v + '\')"><span><strong>' + title + '</strong><br><span style="font-size:.85em;color:var(--text-secondary);">' + desc + '</span></span></label>';
+    };
+    return '<div class="form-section"><div class="form-section-title">\ud83d\udcf1 Display</div>'
+        + '<p style="font-size:.88em;color:var(--text-secondary);line-height:1.5;margin-bottom:10px;">Choose how pages are sized on this device. The choice is remembered on this device only.</p>'
+        + opt('auto', 'Auto', 'Phone layout on narrow screens, desktop layout otherwise.')
+        + opt('phone', 'Phone layout', 'One column, stacked tables and big touch targets \u2014 even on a computer.')
+        + opt('desktop', 'Desktop layout', 'The full-width layout. On a phone the page is shown at desktop width \u2014 pinch to zoom.')
+        + '<div id="viewModeStatus" style="font-size:.85em;color:var(--text-secondary);margin-top:4px;">' + _viewModeStatusText() + '</div></div>';
+}
+function initPhoneLayout(){
+    applyViewMode();
+    var rt = null;
+    window.addEventListener('resize', function(){ if(rt) clearTimeout(rt); rt = setTimeout(applyViewMode, 120); });
+    window.addEventListener('orientationchange', function(){ setTimeout(applyViewMode, 250); });
+    try{
+        var pending = null;
+        new MutationObserver(function(){ if(pending) return; pending = setTimeout(function(){ pending = null; labelTables(); }, 40); }).observe(document.body, { childList:true, subtree:true });
+    }catch(e){}
+}
+window.setViewMode = setViewMode;
+window.cycleViewMode = cycleViewMode;
 
 
 // Make functions globally accessible
