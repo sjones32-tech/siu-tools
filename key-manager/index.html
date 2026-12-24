@@ -96,6 +96,17 @@
 
         .app-version-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 11px; background:var(--bg-secondary); color:var(--text-secondary); border:1px solid var(--border); border-radius:999px; font-size:0.72em; font-weight:700; letter-spacing:.04em; text-transform:uppercase; white-space:nowrap; }
         .app-version-pill .vp-dot { width:7px; height:7px; border-radius:50%; background:var(--success); box-shadow:0 0 0 3px rgba(16,185,129,.15); }
+        .operator-chip { display:inline-flex; align-items:center; gap:6px; padding:4px 11px; background:#fff; color:var(--text-primary); border:1px solid var(--border); border-radius:999px; font-size:0.8em; font-weight:600; cursor:pointer; white-space:nowrap; }
+        .operator-chip:hover { border-color:var(--primary); color:var(--primary); }
+        .scan-box { display:flex; align-items:center; gap:6px; padding:4px 12px; background:var(--bg-secondary); border:1px solid var(--border); border-radius:999px; }
+        .scan-box:focus-within { border-color:var(--primary); box-shadow:0 0 0 3px rgba(59,130,246,0.15); }
+        .scan-box input { border:none; background:transparent; outline:none; width:150px; font-size:0.85em; }
+        .scan-toast { position:fixed; left:50%; bottom:70px; transform:translateX(-50%) translateY(16px); padding:10px 18px; border-radius:10px; color:#fff; font-size:0.95em; font-weight:600; box-shadow:0 8px 24px rgba(0,0,0,.28); opacity:0; pointer-events:none; transition:.18s; z-index:3100; max-width:90vw; }
+        .scan-toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+        .scan-toast.ok { background:var(--success); }
+        .scan-toast.error { background:var(--danger); }
+        tr.scan-flash td { background:#dcfce7 !important; }
+        @media (max-width: 768px) { .scan-box { display:none; } }
 
         .sync-status {
             display: flex;
@@ -809,6 +820,16 @@
             color: white;
         }
 
+        .alert-info {
+            background: var(--primary);
+            color: white;
+        }
+
+        .alert-warning {
+            background: var(--warning);
+            color: white;
+        }
+
         /* Empty State */
         .empty-state {
             text-align: center;
@@ -1179,6 +1200,11 @@
                     <span id="syncStatusText">All data saved</span>
                 </div>
                 <span class="app-version-pill" title="BAI Key Manager version"><span class="vp-dot"></span>v<span id="appVersionNum"></span></span>
+                <button type="button" class="operator-chip" id="operatorChip" onclick="showOperatorModal()" title="Who is using Key Manager? Your name is stamped on loans, returns, transfers and audits."><span>👤</span> <span id="operatorName">Set operator</span></button>
+            </div>
+            <div class="scan-box" title="Scan a key tag here - or just scan anywhere on the page">
+                <span>🔎</span>
+                <input type="text" id="scanInput" placeholder="Scan key tag..." autocomplete="off" onkeydown="if(event.key==='Enter'){ handleScan(this.value); this.value=''; event.preventDefault(); }">
             </div>
 			<div class="header-actions">
                 <button class="btn btn-secondary" id="importBtn">
@@ -1397,7 +1423,11 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label class="form-label">Site Name *</label>
-                            <input type="text" id="siteName" class="form-input" placeholder="Westfield Centre">
+                            <div class="combo" id="siteCombo">
+                                <input type="text" id="siteName" class="form-input combo-input" placeholder="Search or enter a site..." autocomplete="off">
+                                <div class="combo-menu" id="siteMenu" role="listbox"></div>
+                            </div>
+                            <div id="siteHint" class="combo-hint"></div>
                         </div>
                         <div class="form-group">
                             <label class="form-label">Site Number *</label>
@@ -1744,9 +1774,21 @@
 	/* v2.11.0: Key Tags tab — generate printable CODE128 barcode labels (barcode
 	   value = Key ID) for all keys, a cabinet, or a scope; single-key tag button in
 	   key details; Key Transfer now defaults to nothing selected. */
+	/* v2.12.0: data safety - renaming a cabinet/technician keeps its keys linked; Excel import
+	   asks first; automatic safety snapshots (Settings) before any import, restore, SharePoint
+	   load or Clear Storage; backups moved out of the main saved data (IndexedDB, last 5);
+	   JSON export/auto-save file no longer carry backups; auto-save-to-file now survives
+	   reloads (Reconnect); Key IDs normalised to upper case and checked case-insensitively;
+	   manual backup Export now actually downloads; info/warning alerts are now styled. */
+	/* v2.13.0: chain of custody - operator name stamped on loans, returns, extensions, transfers,
+	   assignments and audits (history views show who); barcode scanning - header scan box + scanner
+	   anywhere on the page (open key / pick for loan / tick on Key Transfer / mark Found in an audit);
+	   tag tracking (printed date per key, 'Untagged only' print scope, dashboard card, print-tag
+	   prompt on Add Key); printable handover receipt for transfers; site picker on the loan form;
+	   Technician report counts loans logged by the person (customers no longer listed as technicians). */
 	// Enhanced Data Structure with Metadata
 let appData = {
-    version: '2.11.0',
+    version: '2.13.0',
     metadata: {
         lastModified: null,
         lastBackup: null,
@@ -1818,6 +1860,7 @@ window.addEventListener('DOMContentLoaded', function() {
     startAutoBackup();
     checkFileSystemSupport();
     checkAutoReminders();
+    initStartupExtras();
     
     // Set up beforeunload warning
     window.addEventListener('beforeunload', function(e) {
@@ -2116,6 +2159,11 @@ function addCabinet() {
         return;
     }
     
+    if (appData.cabinets.some(c => String(c.name).toLowerCase() === name.toLowerCase())) {
+        showAlert('A cabinet with that name already exists', 'error');
+        return;
+    }
+    
     appData.cabinets.push({
         id: 'CAB-' + Date.now(),
         name: name,
@@ -2184,13 +2232,18 @@ function updateCabinet(cabinetId) {
     const cabinet = appData.cabinets.find(c => c.id === cabinetId);
     if (!cabinet) return;
     
-    cabinet.name = document.getElementById('editCabinetName').value.trim();
+    const oldCabinetName = cabinet.name;
+    const newCabinetName = document.getElementById('editCabinetName').value.trim();
+    if (!newCabinetName) { showAlert('Cabinet name is required', 'error'); return; }
+    if (appData.cabinets.some(c => c.id !== cabinet.id && String(c.name).toLowerCase() === newCabinetName.toLowerCase())) { showAlert('Another cabinet already uses that name', 'error'); return; }
+    cabinet.name = newCabinetName;
     cabinet.location = document.getElementById('editCabinetLocation').value.trim();
     cabinet.capacity = parseInt(document.getElementById('editCabinetCapacity').value);
     cabinet.description = document.getElementById('editCabinetDesc').value.trim();
+    const movedKeys = cascadeCabinetRename(cabinet.id, oldCabinetName, cabinet.name);
     
     markDataChanged();
-    showAlert('Cabinet updated successfully', 'success');
+    showAlert('Cabinet updated successfully' + (movedKeys ? (' - ' + movedKeys + ' key(s) kept with it') : ''), 'success');
     closeModal('editCabinetModal');
     updateDisplay();
 }
@@ -2320,6 +2373,7 @@ function confirmUnassignment(keyId) {
         returnedToCabinet: cabinetSelect.value,
         locationNumber: locationNumber.value.trim(),
         date: new Date().toISOString(),
+        performedBy: getOperator(),
         notes: notes.value.trim()
     });
     
@@ -2414,6 +2468,10 @@ function showKeyDetails(keyId) {
         `;
     }
     
+    const primaryAction = loan
+        ? `<button class="btn btn-success" onclick="closeModal('keyDetailsModal'); showReturnModal('${loan.id}')">Return key</button>`
+        : (key.available ? `<button class="btn btn-primary" onclick="closeModal('keyDetailsModal'); quickLoanKey('${key.id}')">Quick Loan</button>` : '');
+    
     const modal = document.createElement('div');
     modal.className = 'modal show';
     modal.id = 'keyDetailsModal';
@@ -2433,14 +2491,16 @@ function showKeyDetails(keyId) {
                         ${key.keyNumber ? `<strong>Key Number:</strong> ${key.keyNumber}<br>` : ''}
                         ${key.keySN ? `<strong>Serial:</strong> ${key.keySN}<br>` : ''}
                         ${key.assignedTechnician ? `<strong>Assigned to:</strong> ${key.assignedTechnician}<br>` : ''}
-                        <strong>Status:</strong> <span class="badge ${key.available ? 'badge-success' : 'badge-warning'}">${key.available ? 'Available' : 'On Loan'}</span>
+                        <strong>Status:</strong> <span class="badge ${key.available ? 'badge-success' : 'badge-warning'}">${key.available ? 'Available' : 'On Loan'}</span><br>
+                        <strong>Tag:</strong> ${key.tagPrintedDate ? ('printed ' + key.tagPrintedDate) : 'not printed yet'}
                     </div>
                     ${loanInfo}
                     ${renderKeyHistoryHtml(key)}
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-primary" onclick="printKeyTag('${key.id}')">🏷️ Print tag</button>
+                ${primaryAction}
+                <button class="btn btn-secondary" onclick="printKeyTag('${key.id}')">🏷️ Print tag</button>
                 <button class="btn btn-secondary" onclick="closeModal('keyDetailsModal')">Close</button>
             </div>
         </div>
@@ -2751,14 +2811,12 @@ function createBackup(type = 'manual') {
                 customers: [...(appData.customers || [])],
                 settings: { ...appData.settings }
             },
-            size: JSON.stringify(appData).length
+            size: 0
         };
+        backup.size = JSON.stringify(backup.data).length;
         
-        // Add to backups array (keep last 10)
-        appData.backups.unshift(backup);
-        if (appData.backups.length > 10) {
-            appData.backups = appData.backups.slice(0, 10);
-        }
+        // Keep only a small index in the main data; the full copy lives in IndexedDB (v2.12.0)
+        registerBackup(backup);
         
         // Update metadata
         appData.metadata.lastBackup = backup.timestamp;
@@ -2786,7 +2844,7 @@ function createBackup(type = 'manual') {
     }
 }
 
-function exportBackupToExcel(backup) {
+function exportBackupToExcel(backup, force) {
     try {
         const wb = XLSX.utils.book_new();
         const timestamp = new Date(backup.timestamp).toISOString().split('T')[0];
@@ -2824,7 +2882,7 @@ function exportBackupToExcel(backup) {
         const filename = `backup-${backup.type}-${timestamp}.xlsx`;
         
         // If File System API is available and enabled, save to selected directory
-        if (fileSystemSupported && appData.settings.fileSystemEnabled && appData.metadata.fileHandle) {
+        if (force || (fileSystemSupported && appData.settings.fileSystemEnabled && window.__autoSaveHandle)) {
             // For now, just save normally
             // In production, you'd use the File System API here
             XLSX.writeFile(wb, filename);
@@ -2835,22 +2893,23 @@ function exportBackupToExcel(backup) {
 }
 
 function restoreBackup(backupId) {
-    const backup = appData.backups.find(b => b.id === backupId);
-    if (!backup) {
+    const entry = (appData.backups || []).find(b => b.id === backupId);
+    if (!entry) {
         showAlert('Backup not found', 'error');
         return;
     }
-    
-    if (confirm('Are you sure you want to restore this backup? Current data will be replaced.')) {
-        // Restore data
-        appData.keys = [...(backup.data.keys || [])];
-        appData.loans = [...(backup.data.loans || [])];
-        appData.sites = [...(backup.data.sites || [])];
-        if (Array.isArray(backup.data.technicians)) appData.technicians = [...backup.data.technicians];
-        if (Array.isArray(backup.data.cabinets)) appData.cabinets = [...backup.data.cabinets];
-        if (Array.isArray(backup.data.audits)) appData.audits = [...backup.data.audits];
-        if (Array.isArray(backup.data.customers)) appData.customers = [...backup.data.customers];
-        appData.settings = { ...appData.settings, ...backup.data.settings };
+    if (!confirm('Are you sure you want to restore this backup? Current data will be replaced (a safety snapshot of the current data is taken first).')) return;
+    loadBackupData(entry).then(function(data){
+        if (!data) { showAlert('That backup\u2019s data could not be loaded from this browser', 'error'); return; }
+        takeSafetySnapshot('before restoring backup ' + backupId);
+        appData.keys = [...(data.keys || [])];
+        appData.loans = [...(data.loans || [])];
+        appData.sites = [...(data.sites || [])];
+        if (Array.isArray(data.technicians)) appData.technicians = [...data.technicians];
+        if (Array.isArray(data.cabinets)) appData.cabinets = [...data.cabinets];
+        if (Array.isArray(data.audits)) appData.audits = [...data.audits];
+        if (Array.isArray(data.customers)) appData.customers = [...data.customers];
+        appData.settings = { ...appData.settings, ...data.settings };
         
         // Save and update
         saveAllDataToStorage();
@@ -2858,7 +2917,7 @@ function restoreBackup(backupId) {
         loadPageContent(currentPage);
         
         showAlert('Backup restored successfully', 'success');
-    }
+    });
 }
 
 // File System API Functions
@@ -2882,15 +2941,19 @@ async function selectAutoSaveFile() {
     
     try {
         const handle = await window.showSaveFilePicker({
-            suggestedName: 'keymanager-autosave.json',
+            suggestedName: 'keymanager-data.json',
             types: [{
                 description: 'JSON Files',
                 accept: { 'application/json': ['.json'] }
             }]
         });
         
-        appData.metadata.fileHandle = handle;
+        appData.metadata.fileHandle = null;
         appData.metadata.autoSaveFile = handle.name;
+        window.__autoSaveHandle = handle;
+        window.__autoSaveStoredHandle = handle;
+        window.__autoSaveNeedsPermission = false;
+        kmDb.put('handles', { id: 'autosave', handle: handle }).catch(function(){ showAlert('Auto-save will work for this session only - this browser could not remember the file.', 'info'); });
         appData.settings.fileSystemEnabled = true;
         
         saveAllDataToStorage();
@@ -2904,56 +2967,61 @@ async function selectAutoSaveFile() {
     }
 }
 
+var __fsWriting = false, __fsPending = false;
 async function saveToFileSystem() {
-    if (!appData.metadata.fileHandle) return;
-    
+    var handle = window.__autoSaveHandle;
+    if (!handle) return;
+    if (__fsWriting) { __fsPending = true; return; }
+    __fsWriting = true;
     try {
-        const writable = await appData.metadata.fileHandle.createWritable();
-        await writable.write(JSON.stringify(appData, null, 2));
-        await writable.close();
-        
+        do {
+            __fsPending = false;
+            const writable = await handle.createWritable();
+            await writable.write(JSON.stringify(_exportableData(), null, 2));
+            await writable.close();
+        } while (__fsPending);
         console.log('Saved to file system:', appData.metadata.autoSaveFile);
     } catch (error) {
         console.error('File system save error:', error);
-        // Don't show alert for every auto-save failure
+        if (error && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
+            window.__autoSaveHandle = null;
+            window.__autoSaveNeedsPermission = true;
+            refreshFileSystemStatus();
+        }
+    } finally {
+        __fsWriting = false;
     }
 }
 
-function updateFileSystemStatus(enabled, filename = null) {
+function refreshFileSystemStatus() {
     const statusElement = document.getElementById('fileSystemStatus');
     if (!statusElement) return;
-    
-    if (enabled && filename) {
-        statusElement.innerHTML = `
-            <div class="file-manager-status connected">
-                <strong>✅ File System Connected</strong><br>
-                Auto-save file: ${filename}<br>
-                <button class="btn btn-sm btn-secondary" onclick="disconnectFileSystem()">Disconnect</button>
-            </div>
-        `;
-    } else if (enabled) {
-        statusElement.innerHTML = `
-            <div class="file-manager-status disconnected">
-                <strong>File System Available</strong><br>
-                <button class="btn btn-sm btn-primary" onclick="selectAutoSaveFile()">Select Auto-Save File</button>
-            </div>
-        `;
+    if (!fileSystemSupported) {
+        statusElement.innerHTML = '<div class="file-manager-status disconnected"><strong>\u26a0\ufe0f File System Not Available</strong><br><small>Use Chrome or Edge for file system support</small></div>';
+        return;
+    }
+    const name = appData.metadata && appData.metadata.autoSaveFile;
+    if (appData.settings.fileSystemEnabled && name && window.__autoSaveHandle) {
+        statusElement.innerHTML = '<div class="file-manager-status connected"><strong>\u2705 Auto-save connected</strong><br>Auto-save file: ' + escapeHtml(name) + '<br><button class="btn btn-sm btn-secondary" onclick="disconnectFileSystem()">Disconnect</button></div>';
+    } else if (appData.settings.fileSystemEnabled && name) {
+        statusElement.innerHTML = '<div class="file-manager-status disconnected"><strong>\u26a0\ufe0f Auto-save needs reconnecting</strong><br>Your browser asks for permission again in each new session. File: ' + escapeHtml(name) + '<br><button class="btn btn-sm btn-primary" onclick="reconnectAutoSaveFile()">Reconnect</button> <button class="btn btn-sm btn-secondary" onclick="disconnectFileSystem()">Disconnect</button></div>';
     } else {
-        statusElement.innerHTML = `
-            <div class="file-manager-status disconnected">
-                <strong>⚠️ File System Not Available</strong><br>
-                <small>Use Chrome or Edge for file system support</small>
-            </div>
-        `;
+        statusElement.innerHTML = '<div class="file-manager-status disconnected"><strong>File System Available</strong><br><button class="btn btn-sm btn-primary" onclick="selectAutoSaveFile()">Select Auto-Save File</button></div>';
     }
 }
+
+function updateFileSystemStatus(enabled, filename) { refreshFileSystemStatus(); }
 
 function disconnectFileSystem() {
     appData.metadata.fileHandle = null;
     appData.metadata.autoSaveFile = null;
     appData.settings.fileSystemEnabled = false;
+    window.__autoSaveHandle = null;
+    window.__autoSaveStoredHandle = null;
+    window.__autoSaveNeedsPermission = false;
+    kmDb.del('handles', 'autosave').catch(function(){});
     saveAllDataToStorage();
-    updateFileSystemStatus(true);
+    refreshFileSystemStatus();
     showAlert('File system disconnected', 'success');
 }
 
@@ -2999,7 +3067,7 @@ function exportData(format = 'excel') {
         
         if (format === 'json') {
             // Export as JSON
-            const dataStr = JSON.stringify(appData, null, 2);
+            const dataStr = JSON.stringify(_exportableData(), null, 2);
             const dataBlob = new Blob([dataStr], { type: 'application/json' });
             const url = URL.createObjectURL(dataBlob);
             const a = document.createElement('a');
@@ -3013,7 +3081,7 @@ function exportData(format = 'excel') {
             // Create and export backup
             const backup = createBackup('manual');
             if (backup) {
-                exportBackupToExcel(backup);
+                exportBackupToExcel(backup, true);
                 showAlert('Backup created and exported', 'success');
             }
             
@@ -3114,13 +3182,12 @@ function handleFileUpload(event) {
             try {
                 const imported = JSON.parse(e.target.result);
                 
-                if (confirm('This will replace all current data. Are you sure?')) {
-                    appData = { ...appData, ...imported };
-                    appData.version = (window.__buildVersion || appData.version);
-                    saveAllDataToStorage();
-                    updateDisplay();
-                    loadPageContent(currentPage);
+                if (confirm('This will replace all current data. A safety snapshot is taken first so you can undo it from Settings. Continue?')) {
+                    takeSafetySnapshot('before JSON import');
+                    applyDataReplace(imported);
                     showAlert('Data imported successfully from JSON', 'success');
+                } else {
+                    event.target.value = '';
                 }
             } catch (error) {
                 showAlert('Import failed: ' + error.message, 'error');
@@ -3134,6 +3201,9 @@ function handleFileUpload(event) {
             try {
                 const data = new Uint8Array(e.target.result);
                 const workbook = XLSX.read(data, { type: 'array' });
+                
+                if (!confirm('Import from Excel?\n\nThis REPLACES the data for these sheets: ' + workbook.SheetNames.join(', ') + '.\nKey history, audit marks and settings are not stored in Excel, so keys imported this way lose them (use a JSON export to keep everything).\n\nA safety snapshot is taken first, so you can undo this from Settings.')) { event.target.value = ''; return; }
+                takeSafetySnapshot('before Excel import');
                 
                 let imported = {
                     keys: 0,
@@ -3353,6 +3423,8 @@ function loadPageContent(page) {
             break;
         case 'settings':
             loadSettingsContent(content);
+            renderSnapshotList();
+            refreshFileSystemStatus();
             break;
 		case 'technicians':
             loadTechniciansContent(content);
@@ -3925,11 +3997,22 @@ function loadSettingsContent(content) {
                                     </div>
                                     <div class="backup-actions">
                                         <button class="btn btn-sm btn-secondary" onclick="restoreBackup('${backup.id}')">Restore</button>
-                                        <button class="btn btn-sm btn-primary" onclick="exportBackupToExcel(appData.backups.find(b => b.id === '${backup.id}'))">Export</button>
+                                        <button class="btn btn-sm btn-primary" onclick="exportBackupById('${backup.id}')">Export</button>
                                     </div>
                                 </div>
                             `).join('') : '<p style="color: var(--text-secondary);">No backups yet</p>'}
                         </div>
+                    </div>
+                </div>
+
+                <!-- Safety Snapshots -->
+                <div class="form-section">
+                    <div class="form-section-title">🛡️ Safety Snapshots</div>
+                    <p style="font-size: 0.85em; color: var(--text-secondary); margin-bottom: 10px;">A snapshot of your data is taken automatically before any import, restore, SharePoint load or Clear Storage, so a mistake can be undone. The last 5 are kept in this browser.</p>
+                    <div id="snapshotList"></div>
+                    <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button class="btn btn-sm btn-secondary" onclick="takeSafetySnapshotManual()">Take snapshot now</button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteAllSnapshots()">Delete all snapshots</button>
                     </div>
                 </div>
 
@@ -4371,11 +4454,17 @@ function saveTechnician() {
         showAlert('Employee ID already exists', 'error');
         return;
     }
+    const nameClash = technicians.find(t => String(t.name || '').trim().toLowerCase() === name.toLowerCase() && t.id !== editId);
+    if (nameClash) {
+        showAlert('A technician with this name already exists - names must be unique because keys are linked by name', 'error');
+        return;
+    }
     
     if (editId) {
         // Update existing technician
         const index = technicians.findIndex(t => t.id === editId);
         if (index !== -1) {
+            const oldTechName = technicians[index].name;
             technicians[index] = {
                 ...technicians[index],
                 name: name,
@@ -4390,7 +4479,8 @@ function saveTechnician() {
                 areas: document.getElementById('techAreas').value.trim(),
                 notes: document.getElementById('techNotes').value.trim()
             };
-            showAlert('Technician updated successfully', 'success');
+            const movedTechKeys = cascadeTechnicianRename(oldTechName, name);
+            showAlert('Technician updated successfully' + (movedTechKeys ? (' - ' + movedTechKeys + ' assigned key(s) kept with them') : ''), 'success');
         }
     } else {
         // Add new technician
@@ -4725,6 +4815,9 @@ function confirmTechAssignment(keyId) {
     const keys = getKeys();
     const key = keys.find(k => k.id === keyId);
     if (key) {
+        const prevTech = key.assignedTechnician;
+        if (!Array.isArray(key.assignmentHistory)) key.assignmentHistory = [];
+        key.assignmentHistory.push({ action: (prevTech && prevTech !== 'Unassigned') ? 'reassigned' : 'assigned', previousTechnician: prevTech || '', toTechnician: techName, date: new Date().toISOString(), performedBy: getOperator() });
         key.assignedTechnician = techName;
         key.assignedDate = new Date().toISOString().split('T')[0];
         markDataChanged();
@@ -4965,7 +5058,7 @@ function closeModal(modalId) {
 
 function addKey() {
     const editId = document.getElementById('addKeyModal').getAttribute('data-edit-id');
-    const keyId = document.getElementById('keyId').value.trim();
+    const keyId = editId ? document.getElementById('keyId').value.trim() : normalizeKeyId(document.getElementById('keyId').value);
     const description = document.getElementById('keyDesc').value.trim();
     const location = document.getElementById('keylocation').value.trim();
     const keyNumber = document.getElementById('keyNumber').value.trim();
@@ -4999,7 +5092,12 @@ function addKey() {
         }
     } else {
         // Add new key
-        if (keys.find(k => k.id === keyId)) {
+        if (!/^[A-Z0-9][A-Z0-9._\/-]*$/.test(keyId)) {
+            showAlert('Key ID may only contain letters, numbers and - _ . / (it becomes the barcode value)', 'error');
+            document.getElementById('keyId').classList.add('invalid');
+            return;
+        }
+        if (findKeyById(keyId)) {
             showAlert('Key ID already exists', 'error');
             return;
         }
@@ -5016,6 +5114,7 @@ function addKey() {
             available: true
         });
         showAlert('Key added successfully', 'success');
+        showUndoToast('Key ' + keyId + ' added - print its tag now?', function(){ printKeyTag(keyId); }, 'Print tag');
     }
 
     markDataChanged();
@@ -5145,7 +5244,9 @@ function loanKey() {
         loanDate: new Date().toISOString().split('T')[0],
         expectedReturnDate: expectedReturnDate,
         loanComments: document.getElementById('loanComments').value.trim(),
-        status: 'active'
+        status: 'active',
+        createdBy: getOperator(),
+        createdAt: new Date().toISOString()
     };
 
     appData.loans.push(loan);
@@ -5205,6 +5306,7 @@ function processReturn() {
     currentReturnLoan.returnLocation = returnLocation;
     currentReturnLoan.returnNotes = document.getElementById('returnNotes').value.trim();
     currentReturnLoan.status = 'returned';
+    currentReturnLoan.returnRecordedBy = getOperator();
 
     const keys = getKeys();
     const key = keys.find(k => k.id === currentReturnLoan.keyId);
@@ -5718,7 +5820,8 @@ function processExtend() {
         oldDueDate: currentExtendLoan.expectedReturnDate,
         newDueDate: newDueDate,
         reason: extensionReason || 'No reason provided',
-        extendedOn: new Date().toISOString().split('T')[0]
+        extendedOn: new Date().toISOString().split('T')[0],
+        extendedBy: getOperator()
     });
 
     // Update the due date
@@ -5787,6 +5890,7 @@ function processCollection() {
     currentCollectionLoan.keyCollectionDate = collectionDate;
     currentCollectionLoan.keyCollectedBy = collectedBy;
     currentCollectionLoan.keyCollectionNotes = collectionNotes;
+    currentCollectionLoan.collectionRecordedBy = getOperator();
 
     // Send email if requested
     if (sendEmail) {
@@ -6246,10 +6350,14 @@ function quickSaveAll() {
 
 function clearStorage() {
     if (confirm('⚠️ WARNING: This will delete ALL data including keys, loans, history, and settings. Are you sure?')) {
-        if (confirm('This action CANNOT be undone. Are you absolutely sure you want to delete everything?')) {
+        if (confirm('This deletes everything. A safety snapshot is saved first (Settings > Safety Snapshots) if your browser allows it. Continue?')) {
+            takeSafetySnapshot('before Clear Storage');
+            purgeBackupStore();
+            window.__autoSaveHandle = null; window.__autoSaveStoredHandle = null;
+            kmDb.del('handles', 'autosave').catch(function(){});
             localStorage.clear();
             appData = {
-                version: '2.11.0',
+                version: '2.13.0',
                 metadata: {
                     lastModified: null,
                     lastBackup: null,
@@ -6339,10 +6447,11 @@ function validateRequired(ids){
 }
 
 let __undoTimer = null;
-function showUndoToast(message, onUndo){
+function showUndoToast(message, onUndo, label){
     let t = document.getElementById('undoToast');
     if(!t){ t = document.createElement('div'); t.id = 'undoToast'; t.className = 'undo-toast'; document.body.appendChild(t); }
-    t.innerHTML = '<span class="undo-msg"></span><button type="button" class="undo-btn">Undo</button>';
+    t.innerHTML = '<span class="undo-msg"></span><button type="button" class="undo-btn"></button>';
+    t.querySelector('.undo-btn').textContent = label || 'Undo';
     t.querySelector('.undo-msg').textContent = message;
     t.classList.add('show');
     clearTimeout(__undoTimer);
@@ -6531,6 +6640,11 @@ function renderNeedsAttention(){
             var due = loans.filter(function(l){ if(new Date(l.expectedReturnDate) >= today) return false; var last = l.lastReminderDate ? new Date(l.lastReminderDate) : null; return !last || ((today - last)/86400000) >= iv; });
             return card(due.length?'red':'blue','Reminders due', due.length, due.length ? ('<ul>'+li(due, function(l){ return '<li data-action="loan:remind" data-id="'+escapeAttr(l.id)+'">'+escapeHtml(l.keyId)+' \u2014 '+escapeHtml(l.customerName||'')+'</li>'; })+'<li style="cursor:pointer;color:var(--primary);font-weight:600;" onclick="showReminderReview()">Review all due \u2192</li></ul>') : '<div class="na-ok">No reminders due</div>');
         })()
+        + (function(){
+            if(!keys.length) return '';
+            var untagged = keys.filter(function(k){ return !k.tagPrintedDate; });
+            return card(untagged.length ? 'yellow' : 'blue', 'Keys without a tag', untagged.length, untagged.length ? ('<ul>' + li(untagged, function(k){ return '<li data-action="tag:print" data-id="' + escapeAttr(k.id) + '">' + escapeHtml(k.id) + ' \u2014 ' + escapeHtml(k.description || '') + '</li>'; }) + '<li style="cursor:pointer;color:var(--primary);font-weight:600;" onclick="openUntaggedTags()">Print all untagged \u2192</li></ul>') : '<div class="na-ok">All keys have a tag</div>');
+        })()
 ;
 }
 
@@ -6552,6 +6666,11 @@ function dispatchTableAction(scope, action, id){
         if(action === 'keys') return viewTechnicianKeys(id);
         if(action === 'unassignall') return unassignAllKeysFromTechnician(id);
         if(action === 'delete') return deleteTechnician(id);
+    } else if(scope === 'snap'){
+        if(action === 'restore') return restoreSnapshot(id);
+        if(action === 'delete') return deleteSnapshot(id);
+    } else if(scope === 'tag'){
+        if(action === 'print') return printKeyTag(id);
     }
 }
 
@@ -6636,7 +6755,10 @@ function makeCombobox(opts){
         const open = menu.classList.contains('open');
         if(e.key === 'ArrowDown'){ e.preventDefault(); if(!open){ render(input.value.trim()); return; } active = (active + 1) % items.length; setActive(); }
         else if(e.key === 'ArrowUp'){ if(!open) return; e.preventDefault(); active = (active - 1 + items.length) % items.length; setActive(); }
-        else if(e.key === 'Enter'){ if(open && active >= 0){ e.preventDefault(); choose(active); } }
+        else if(e.key === 'Enter'){
+            if(open && active >= 0){ e.preventDefault(); choose(active); }
+            else if(open && opts.pickOnEnter){ var pi = opts.pickOnEnter(input.value.trim(), items); if(pi >= 0){ e.preventDefault(); choose(pi); } }
+        }
         else if(e.key === 'Escape'){ if(open){ e.preventDefault(); e.stopPropagation(); close(); } }
     });
     menu.addEventListener('mousedown', function(e){
@@ -6728,14 +6850,19 @@ function customerComboInput(val){
 
 function ensureLoanComboboxes(){
     const keyInput = document.getElementById('loanKeySearch'), keyMenu = document.getElementById('loanKeyMenu');
-    if(keyInput && keyMenu){ makeCombobox({ input:keyInput, menu:keyMenu, getItems:keyComboItems, onSelect:function(it){ setLoanKey(it.value); }, onInput:keyComboInput, emptyText:'No available keys match' }); }
+    if(keyInput && keyMenu){ makeCombobox({ input:keyInput, menu:keyMenu, getItems:keyComboItems, onSelect:function(it){ setLoanKey(it.value); }, onInput:keyComboInput, emptyText:'No available keys match',
+        pickOnEnter:function(q, items){ var ql = String(q || '').toLowerCase(); var i = items.findIndex(function(it){ return String(it.value).toLowerCase() === ql; }); return i >= 0 ? i : (items.length === 1 ? 0 : -1); } }); }
     const custInput = document.getElementById('customerName'), custMenu = document.getElementById('customerMenu');
     if(custInput && custMenu){ makeCombobox({ input:custInput, menu:custMenu, getItems:customerComboItems, onSelect:customerComboSelect, onInput:customerComboInput, emptyText:'Type to add a new customer' }); }
+    const siteInput = document.getElementById('siteName'), siteMenu = document.getElementById('siteMenu');
+    if(siteInput && siteMenu){ makeCombobox({ input:siteInput, menu:siteMenu, getItems:siteComboItems, onSelect:siteComboSelect, onInput:siteComboInput, emptyText:'Type to add a new site' }); }
 }
+
 function resetLoanForm(){
     ['loanKeyId','loanKeySearch','customerName','customerCompany','customerEmail','customerPhone','siteName','siteNumber','siteAccessRequestNumber','accessPurpose','loanComments','loanType','expectedReturnDate'].forEach(function(id){ const el = document.getElementById(id); if(el){ el.value = ''; el.classList.remove('invalid'); } });
     const kh = document.getElementById('loanKeyHint'); if(kh){ kh.className = 'combo-hint'; kh.textContent = ''; }
     const ch = document.getElementById('customerHint'); if(ch){ ch.className = 'combo-hint'; ch.textContent = ''; }
+    const sh = document.getElementById('siteHint'); if(sh){ sh.className = 'combo-hint'; sh.textContent = ''; }
 }
 
 
@@ -6955,7 +7082,7 @@ function startCabinetAudit(cabinetId){
     function hookNum(k){ const m = /Hook\s+0*(\d+)/i.exec(k.locationNumber||''); return m ? parseInt(m[1], 10) : 9999; }
     const keys = getKeys().filter(function(k){ return k.location === cabinet.name; })
         .sort(function(a,b){ return (hookNum(a) - hookNum(b)) || String(a.id).localeCompare(String(b.id)); });
-    currentAudit = { cabinetId: cabinetId, cabinetName: cabinet.name, keyOrder: keys.map(function(k){ return k.id; }), results: {}, added: [], relocated: [], auditedBy: '' };
+    currentAudit = { cabinetId: cabinetId, cabinetName: cabinet.name, keyOrder: keys.map(function(k){ return k.id; }), results: {}, added: [], relocated: [], auditedBy: getOperator() };
     keys.forEach(function(k){ currentAudit.results[k.id] = { status: k.available ? null : 'onloan', notes:'' }; });
     renderAuditPage();
 }
@@ -7138,7 +7265,7 @@ function auditKeyIdCheck(){
 
 function auditAddKeyResolve(){
     if(!currentAudit) return;
-    var id = (document.getElementById('auditKeyId').value || '').trim();
+    var id = normalizeKeyId(document.getElementById('auditKeyId').value);
     if(!id){ showAlert('Enter a Key ID', 'error'); return; }
     var hook = (document.getElementById('auditKeyHook').value || '').trim() || 'Unassigned';
     var cabinetName = currentAudit.cabinetName;
@@ -7146,6 +7273,7 @@ function auditAddKeyResolve(){
 
     if(!key){
         var techNew = (document.getElementById('auditKeyTech').value || '').trim();
+        if(!/^[A-Z0-9][A-Z0-9._\/-]*$/.test(id)){ showAlert('Key ID may only contain letters, numbers and - _ . /', 'error'); return; }
         appData.keys.push({
             id: id,
             description: (document.getElementById('auditKeyDesc').value || '').trim(),
@@ -7172,7 +7300,7 @@ function auditAddKeyResolve(){
         var fromLoc = key.location || 'Unassigned';
         if(!confirm('Key ' + key.id + ' is currently recorded in "' + fromLoc + '".\n\nMove it into "' + cabinetName + '" (' + hook + ') as part of this audit?')) return;
         if(!key.assignmentHistory) key.assignmentHistory = [];
-        key.assignmentHistory.push({ action:'relocated', from:fromLoc, to:cabinetName, locationNumber:hook, date:new Date().toISOString(), notes:'Moved during cabinet audit' });
+        key.assignmentHistory.push({ action:'relocated', from:fromLoc, to:cabinetName, locationNumber:hook, date:new Date().toISOString(), notes:'Moved during cabinet audit', performedBy:getOperator() });
         key.location = cabinetName;
         key.locationNumber = hook;
         key.auditStatus = 'Found'; key.auditDate = new Date().toISOString().split('T')[0];
@@ -7368,12 +7496,16 @@ function renderKeyHistoryHtml(key){
         if(h.action === 'unassigned') what = 'Unassigned from ' + escapeHtml(h.previousTechnician||'\u2014') + (h.returnedToCabinet ? (' \u2192 ' + escapeHtml(h.returnedToCabinet)) : '');
         else if(h.action === 'relocated') what = 'Moved ' + escapeHtml(h.from||'') + ' \u2192 ' + escapeHtml(h.to||'') + (h.locationNumber ? (' (' + escapeHtml(h.locationNumber) + ')') : '');
         else if(h.action === 'transferred') what = 'Transferred from ' + escapeHtml(h.fromTechnician||'\u2014') + ' \u2192 ' + escapeHtml(h.toTechnician||'\u2014');
+        else if(h.action === 'assigned') what = 'Assigned to ' + escapeHtml(h.toTechnician||'\u2014');
+        else if(h.action === 'reassigned') what = 'Reassigned from ' + escapeHtml(h.previousTechnician||'\u2014') + ' \u2192 ' + escapeHtml(h.toTechnician||'\u2014');
         else what = escapeHtml(h.action||'');
-        return '<tr><td style="white-space:nowrap;color:var(--text-secondary);font-size:.85em;vertical-align:top;">'+escapeHtml(when)+'</td><td style="font-size:.9em;">'+what+(h.notes?('<div style="color:var(--text-secondary);font-size:.85em;">'+escapeHtml(h.notes)+'</div>'):'')+'</td></tr>';
+        var by = h.performedBy ? (' <span style="color:var(--text-secondary);font-size:.85em;">\u00b7 by ' + escapeHtml(h.performedBy) + '</span>') : '';
+        return '<tr><td style="white-space:nowrap;color:var(--text-secondary);font-size:.85em;vertical-align:top;">'+escapeHtml(when)+'</td><td style="font-size:.9em;">'+what+by+(h.notes?('<div style="color:var(--text-secondary);font-size:.85em;">'+escapeHtml(h.notes)+'</div>'):'')+'</td></tr>';
     }).join('');
     return '<div style="margin-top:15px;"><div style="font-weight:600;font-size:.9em;margin-bottom:6px;">Assignment history</div>'
         + '<div class="table-scroll"><table class="data-table"><tbody>'+rows+'</tbody></table></div></div>';
 }
+
 function showLoanHistory(loanId){
     var loan = getLoans().find(function(l){ return l.id === loanId; });
     if(!loan){ showAlert('Loan not found', 'error'); return; }
@@ -7383,8 +7515,8 @@ function showLoanHistory(loanId){
     if(ext.length === 0){
         extHtml = '<div class="na-ok" style="color:var(--text-secondary);padding:8px 0;">No extensions recorded.</div>';
     } else {
-        extHtml = '<div class="table-scroll"><table class="data-table"><thead><tr><th class="no-sort">Extended on</th><th class="no-sort">Old due</th><th class="no-sort">New due</th><th class="no-sort">Reason</th></tr></thead><tbody>'
-            + ext.slice().reverse().map(function(e){ return '<tr><td>'+escapeHtml(e.extendedOn||'')+'</td><td>'+escapeHtml(e.oldDueDate||'')+'</td><td>'+escapeHtml(e.newDueDate||'')+'</td><td>'+escapeHtml(e.reason||'')+'</td></tr>'; }).join('')
+        extHtml = '<div class="table-scroll"><table class="data-table"><thead><tr><th class="no-sort">Extended on</th><th class="no-sort">Old due</th><th class="no-sort">New due</th><th class="no-sort">Reason</th><th class="no-sort">By</th></tr></thead><tbody>'
+            + ext.slice().reverse().map(function(e){ return '<tr><td>'+escapeHtml(e.extendedOn||'')+'</td><td>'+escapeHtml(e.oldDueDate||'')+'</td><td>'+escapeHtml(e.newDueDate||'')+'</td><td>'+escapeHtml(e.reason||'')+'</td><td>'+escapeHtml(e.extendedBy||'')+'</td></tr>'; }).join('')
             + '</tbody></table></div>';
     }
     var collected = loan.keyCollectedBy && loan.keyCollectionDate;
@@ -7402,6 +7534,8 @@ function showLoanHistory(loanId){
         + '<strong>Site:</strong> ' + escapeHtml(loan.siteName||'') + (loan.siteNumber ? (' (' + escapeHtml(loan.siteNumber) + ')') : '') + '<br>'
         + '<strong>Loaned:</strong> ' + escapeHtml(loan.loanDate||'') + ' &nbsp; <strong>Due:</strong> ' + escapeHtml(loan.expectedReturnDate||'') + (loan.actualReturnDate ? (' &nbsp; <strong>Returned:</strong> ' + escapeHtml(loan.actualReturnDate)) : '') + '<br>'
         + '<strong>Status:</strong> ' + escapeHtml(loan.status||'') + (loan.reminderCount ? (' &nbsp; \u00b7 ' + loan.reminderCount + ' reminder(s) sent') : '')
+        + (loan.createdBy ? ('<br><strong>Logged by:</strong> ' + escapeHtml(loan.createdBy)) : '')
+        + (loan.returnRecordedBy ? ('<br><strong>Return recorded by:</strong> ' + escapeHtml(loan.returnRecordedBy)) : '')
         + (collected ? ('<br><strong>Collected by:</strong> ' + escapeHtml(loan.keyCollectedBy) + ' \u00b7 ' + escapeHtml(new Date(loan.keyCollectionDate).toLocaleString())) : '')
         + '</div>'
         + '<div style="margin-top:16px;"><div style="font-weight:600;font-size:.95em;margin-bottom:8px;">Extension history</div>' + extHtml + '</div>'
@@ -7661,19 +7795,23 @@ function _reportSummaryRows(d){
 }
 function _reportTechRows(d){
     var keys = getKeys();
-    var names = {};
-    (appData.technicians||[]).forEach(function(t){ if(t && t.name) names[t.name] = true; });
-    keys.forEach(function(k){ if(k.assignedTechnician) names[k.assignedTechnician] = true; });
-    d.loans.forEach(function(l){ if(l.keyCollectedBy) names[l.keyCollectedBy] = true; });
+    var techNames = {};
+    (appData.technicians||[]).forEach(function(t){ if(t && t.name) techNames[t.name] = true; });
+    var names = Object.assign({}, techNames);
+    keys.forEach(function(k){ if(k.assignedTechnician && k.assignedTechnician !== 'Unassigned') names[k.assignedTechnician] = true; });
+    d.loans.forEach(function(l){ if(l.createdBy) names[l.createdBy] = true; });
+    // who handled a loan: the person who logged it; for older loans, the collector - but only if that is a known technician
+    var handler = function(l){ return l.createdBy || (techNames[l.keyCollectedBy] ? l.keyCollectedBy : ''); };
     return Object.keys(names).map(function(name){
         return {
             Technician: name,
             'Keys assigned': keys.filter(function(k){ return k.assignedTechnician === name; }).length,
-            'Loans handled': d.inRange.filter(function(l){ return l.keyCollectedBy === name; }).length,
-            'Active (theirs)': d.loans.filter(function(l){ return l.keyCollectedBy === name && l.status === 'active'; }).length
+            'Loans handled': d.inRange.filter(function(l){ return handler(l) === name; }).length,
+            'Active (theirs)': d.loans.filter(function(l){ return handler(l) === name && l.status === 'active'; }).length
         };
     }).sort(function(a,b){ return b['Loans handled'] - a['Loans handled'] || String(a.Technician).localeCompare(String(b.Technician)); });
 }
+
 function _reportCabRows(d){
     var keys = getKeys();
     var today = new Date(); today.setHours(0,0,0,0);
@@ -7793,8 +7931,12 @@ function loadFromCloud(){
             try { imported = JSON.parse(text); }
             catch(e){ throw new Error('the URL did not return valid JSON (SharePoint may have sent a sign-in or preview page). Try the /_layouts/15/download.aspx?SourceUrl= form, or download the file and use Import.'); }
             if(!imported || (!Array.isArray(imported.keys) && !Array.isArray(imported.loans))){ throw new Error('this does not look like a keymanager export (no keys/loans found).'); }
-            if(confirm('Load data from SharePoint? This replaces the current data in this browser.')){
+            if(confirm('Load data from SharePoint? This replaces the current data in this browser (a safety snapshot is taken first).')){
+                takeSafetySnapshot('before SharePoint load');
+                delete imported.backups;
+                var keepBackups = appData.backups;
                 appData = { ...appData, ...imported };
+                appData.backups = keepBackups || [];
                 appData.version = (window.__buildVersion || appData.version);
                 if(!appData.settings) appData.settings = {};
                 appData.settings.cloudUrl = url;
@@ -7827,16 +7969,18 @@ function loadTransferContent(content){
     content.innerHTML = ''
         + '<div class="card"><div class="card-header"><div class="card-title">Key Transfer</div></div>'
         + '<div class="card-body">'
-        + '<p style="color:var(--text-secondary);font-size:.9em;margin-bottom:16px;">Move keys currently assigned to one technician over to another. Each transfer is recorded in the key history.</p>'
+        + '<p style="color:var(--text-secondary);font-size:.9em;margin-bottom:16px;">Move keys currently assigned to one technician over to another. Each transfer is recorded in the key history. <strong>Tip:</strong> scan a key\u2019s tag to tick it.</p>'
         + '<div class="form-row">'
         + '<div class="form-group"><label class="form-label">From technician</label><select id="transferFrom" class="form-select" onchange="renderTransferKeys()">' + opts + '</select></div>'
         + '<div class="form-group"><label class="form-label">To technician</label><select id="transferTo" class="form-select">' + opts + '</select></div>'
         + '</div>'
         + '<div id="transferKeyList" style="margin-top:8px;"></div>'
-        + '<div style="margin-top:18px;"><button class="btn btn-primary" onclick="doKeyTransfer()">Transfer selected keys</button></div>'
+        + '<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;"><button class="btn btn-primary" onclick="doKeyTransfer()">Transfer selected keys</button>'
+        + '<button class="btn btn-secondary" onclick="doKeyTransfer(true)">Transfer &amp; print receipt</button></div>'
         + '</div></div>';
     renderTransferKeys();
 }
+
 function transferToggleAll(on){
     document.querySelectorAll('.transfer-key-cb').forEach(function(c){ c.checked = on; });
 }
@@ -7864,7 +8008,7 @@ function renderTransferKeys(){
         + '</div>'
         + '<div class="table-scroll"><table class="data-table"><thead><tr><th class="no-sort"></th><th class="no-sort">Key</th><th class="no-sort">Description</th><th class="no-sort">Location</th><th class="no-sort">Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
-function doKeyTransfer(){
+function doKeyTransfer(withReceipt){
     var from = (document.getElementById('transferFrom') || {}).value || '';
     var to = (document.getElementById('transferTo') || {}).value || '';
     if(!from){ showAlert('Choose the technician to transfer from', 'error'); return; }
@@ -7877,21 +8021,26 @@ function doKeyTransfer(){
     var keys = getKeys();
     var when = new Date().toISOString();
     var today = when.split('T')[0];
-    var n = 0;
+    var operator = getOperator();
+    var moved = [];
     ids.forEach(function(id){
         var k = keys.find(function(x){ return x.id === id; });
         if(!k) return;
         if(!Array.isArray(k.assignmentHistory)) k.assignmentHistory = [];
-        k.assignmentHistory.push({ action:'transferred', fromTechnician:from, toTechnician:to, date:when });
+        k.assignmentHistory.push({ action:'transferred', fromTechnician:from, toTechnician:to, date:when, performedBy:operator });
         k.assignedTechnician = to;
         k.assignedDate = today;
-        n++;
+        moved.push({ id:k.id, description:k.description, location:k.location, locationNumber:k.locationNumber });
     });
     markDataChanged();
-    showAlert('Transferred ' + n + ' key(s) from ' + from + ' to ' + to, 'success');
+    showAlert('Transferred ' + moved.length + ' key(s) from ' + from + ' to ' + to, 'success');
     renderTransferKeys();
     updateDisplay();
+    if(withReceipt === true && moved.length){
+        printTransferReceipt({ id:'TRF-' + Date.now(), when:when, from:from, to:to, operator:operator, keys:moved });
+    }
 }
+
 function openImportExport(){
     var m = document.getElementById('importExportModal');
     if(m) m.classList.add('show');
@@ -7909,6 +8058,7 @@ window.openImportExport = openImportExport;
 // ===================== v2.11.0: key tag / barcode label generator (barcode value = Key ID) =====================
 function _tagKeysByScope(scope, cabinetName){
     var keys = getKeys();
+    if(scope === 'untagged') return keys.filter(function(k){ return !k.tagPrintedDate; });
     if(scope === 'available') return keys.filter(function(k){ return k.available !== false; });
     if(scope === 'onloan') return keys.filter(function(k){ return k.available === false; });
     if(scope === 'cabinet') return keys.filter(function(k){ return k.location === cabinetName; });
@@ -7920,8 +8070,9 @@ function updateTagCount(){
     var wrap = document.getElementById('tagCabinetWrap'); if(wrap) wrap.style.display = (scope === 'cabinet') ? '' : 'none';
     var copies = Math.max(1, Math.min(50, parseInt((document.getElementById('tagCopies') || {}).value, 10) || 1));
     var keys = _tagKeysByScope(scope, cab);
+    var allKeys = getKeys(); var taggedCount = allKeys.filter(function(k){ return !!k.tagPrintedDate; }).length;
     var el = document.getElementById('tagCount');
-    if(el) el.textContent = keys.length + ' key(s) \u2192 ' + (keys.length * copies) + ' tag(s) to print';
+    if(el) el.textContent = keys.length + ' key(s) \u2192 ' + (keys.length * copies) + ' tag(s) to print  \u00b7  ' + taggedCount + ' of ' + allKeys.length + ' keys already tagged';
 }
 function loadKeyTagsContent(content){
     var cabs = (appData.cabinets || []);
@@ -7931,7 +8082,7 @@ function loadKeyTagsContent(content){
         + '<div class="card-body">'
         + '<p style="color:var(--text-secondary);font-size:.9em;margin-bottom:16px;">Generate scannable CODE128 tags for your keys. The barcode value is the <strong>Key ID</strong>, so a scan matches exactly what this app tracks.</p>'
         + '<div class="form-row">'
-        + '<div class="form-group"><label class="form-label">Which keys</label><select id="tagScope" class="form-select" onchange="updateTagCount()"><option value="all">All keys</option><option value="available">Available only</option><option value="onloan">On loan only</option><option value="cabinet">By cabinet</option></select></div>'
+        + '<div class="form-group"><label class="form-label">Which keys</label><select id="tagScope" class="form-select" onchange="updateTagCount()"><option value="all">All keys</option><option value="untagged">Untagged only (never printed)</option><option value="available">Available only</option><option value="onloan">On loan only</option><option value="cabinet">By cabinet</option></select></div>'
         + '<div class="form-group" id="tagCabinetWrap" style="display:none;"><label class="form-label">Cabinet</label><select id="tagCabinet" class="form-select" onchange="updateTagCount()">' + cabOpts + '</select></div>'
         + '</div>'
         + '<div class="form-row">'
@@ -8012,12 +8163,553 @@ function generateKeyTags(keyIds, opts){
     var w = window.open('', '_blank', 'width=900,height=1000,scrollbars=yes');
     if(!w){ showAlert('Pop-up blocked \u2014 allow pop-ups to generate tags', 'error'); return; }
     w.document.open(); w.document.write(html); w.document.close();
+    var tagDay = new Date().toISOString().split('T')[0];
+    list.forEach(function(k){ k.tagPrintedDate = tagDay; });
+    markDataChanged();
+    if(currentPage === 'keytags') updateTagCount();
 }
 window.loadKeyTagsContent = loadKeyTagsContent;
 window.updateTagCount = updateTagCount;
 window.generateKeyTagsFromForm = generateKeyTagsFromForm;
 window.printKeyTag = printKeyTag;
 window.generateKeyTags = generateKeyTags;
+
+
+
+// ===================== v2.12.0: data safety =====================
+/* ---- tiny IndexedDB wrapper: backups, safety snapshots, auto-save file handle ---- */
+var kmDb = (function(){
+    var dbp = null;
+    function open(){
+        if(dbp) return dbp;
+        dbp = new Promise(function(resolve, reject){
+            try{
+                if(typeof indexedDB === 'undefined' || !indexedDB){ reject(new Error('IndexedDB unavailable')); return; }
+                var req = indexedDB.open('keymanager-store', 1);
+                req.onupgradeneeded = function(){
+                    var db = req.result;
+                    ['backups','snapshots','handles'].forEach(function(n){ if(!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath:'id' }); });
+                };
+                req.onsuccess = function(){ resolve(req.result); };
+                req.onerror = function(){ reject(req.error || new Error('IndexedDB open failed')); };
+                req.onblocked = function(){ reject(new Error('IndexedDB blocked')); };
+            }catch(e){ reject(e); }
+        });
+        dbp.catch(function(){ dbp = null; });
+        return dbp;
+    }
+    function run(store, mode, fn){
+        return open().then(function(db){
+            return new Promise(function(resolve, reject){
+                var t, req;
+                try{ t = db.transaction(store, mode); req = fn(t.objectStore(store)); }catch(e){ reject(e); return; }
+                t.oncomplete = function(){ resolve(req ? req.result : undefined); };
+                t.onerror = function(){ reject(t.error); };
+                t.onabort = function(){ reject(t.error || new Error('transaction aborted')); };
+            });
+        });
+    }
+    return {
+        put: function(store, rec){ return run(store, 'readwrite', function(s){ return s.put(rec); }); },
+        get: function(store, id){ return run(store, 'readonly', function(s){ return s.get(id); }); },
+        getAll: function(store){ return run(store, 'readonly', function(s){ return s.getAll(); }); },
+        del: function(store, id){ return run(store, 'readwrite', function(s){ return s.delete(id); }); },
+        available: function(){ return open().then(function(){ return true; }, function(){ return false; }); }
+    };
+})();
+
+var BACKUP_KEEP = 5;
+var SNAPSHOT_KEEP = 5;
+function _deepCopy(o){ return JSON.parse(JSON.stringify(o)); }
+
+/* the data that belongs in an export / auto-save file: no backups, no file handle */
+function _exportableData(){
+    var copy = Object.assign({}, appData);
+    copy.backups = [];
+    copy.metadata = Object.assign({}, appData.metadata || {});
+    copy.metadata.fileHandle = null;
+    return copy;
+}
+
+/* ---- backups: small index in the main data, full copy in IndexedDB ---- */
+function registerBackup(backup){
+    if(!Array.isArray(appData.backups)) appData.backups = [];
+    appData.backups.unshift({ id:backup.id, timestamp:backup.timestamp, type:backup.type, size:backup.size, stored:'idb' });
+    var dropped = appData.backups.slice(BACKUP_KEEP);
+    appData.backups = appData.backups.slice(0, BACKUP_KEEP);
+    dropped.forEach(function(d){ if(d && d.stored === 'idb'){ kmDb.del('backups', d.id).catch(function(){}); } });
+    var copy = _deepCopy(backup);
+    kmDb.put('backups', copy).catch(function(err){
+        console.warn('Backup store unavailable - keeping a small inline copy instead', err);
+        var m = (appData.backups || []).find(function(b){ return b.id === backup.id; });
+        if(m){ m.data = copy.data; m.stored = 'inline'; trimInlineBackups(); markDataChanged(); }
+    });
+}
+function trimInlineBackups(){
+    var seen = 0;
+    appData.backups = (appData.backups || []).filter(function(b){
+        if(b.stored === 'idb') return true;
+        if(b.data){ seen++; return seen <= 2; }
+        return false;
+    });
+}
+function loadBackupData(entry){
+    if(!entry) return Promise.resolve(null);
+    if(entry.data) return Promise.resolve(entry.data);
+    return kmDb.get('backups', entry.id).then(function(rec){ return rec ? rec.data : null; }).catch(function(){ return null; });
+}
+function exportBackupById(id){
+    var entry = (appData.backups || []).find(function(b){ return b.id === id; });
+    if(!entry){ showAlert('Backup not found', 'error'); return; }
+    loadBackupData(entry).then(function(data){
+        if(!data){ showAlert('That backup\u2019s data could not be loaded from this browser', 'error'); return; }
+        exportBackupToExcel({ id:entry.id, timestamp:entry.timestamp, type:entry.type, data:data }, true);
+        showAlert('Backup exported to Excel', 'success');
+    });
+}
+function migrateInlineBackups(){
+    var list = Array.isArray(appData.backups) ? appData.backups : [];
+    var legacy = list.filter(function(b){ return b && b.data && b.stored !== 'inline'; });
+    if(!legacy.length) return Promise.resolve(0);
+    return kmDb.available().then(function(ok){
+        if(!ok){
+            legacy.forEach(function(b){ b.stored = 'inline'; });
+            trimInlineBackups();
+            saveAllDataToStorage();
+            return 0;
+        }
+        return Promise.all(legacy.map(function(b){
+            var rec = { id:b.id, timestamp:b.timestamp, type:b.type, size:b.size, data:b.data };
+            return kmDb.put('backups', _deepCopy(rec)).then(function(){ delete b.data; b.stored = 'idb'; return 1; }, function(){ return 0; });
+        })).then(function(r){
+            var dropped = appData.backups.slice(BACKUP_KEEP);
+            appData.backups = appData.backups.slice(0, BACKUP_KEEP);
+            dropped.forEach(function(d){ if(d.stored === 'idb') kmDb.del('backups', d.id).catch(function(){}); });
+            saveAllDataToStorage();
+            return r.reduce(function(a, b){ return a + b; }, 0);
+        });
+    });
+}
+function purgeBackupStore(){
+    return kmDb.getAll('backups').then(function(all){ return Promise.all(all.map(function(b){ return kmDb.del('backups', b.id); })); }).catch(function(){});
+}
+
+/* ---- safety snapshots: a full copy taken automatically before anything destructive ---- */
+function takeSafetySnapshot(reason){
+    var snap;
+    try{
+        snap = {
+            id: 'SNAP-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+            timestamp: new Date().toISOString(),
+            reason: reason || 'manual',
+            counts: { keys:(appData.keys || []).length, loans:(appData.loans || []).length, customers:(appData.customers || []).length, audits:(appData.audits || []).length },
+            data: _deepCopy(_exportableData())
+        };
+    }catch(e){ return Promise.resolve(false); }
+    return kmDb.put('snapshots', snap).then(function(){
+        return kmDb.getAll('snapshots');
+    }).then(function(all){
+        all.sort(function(a, b){ return String(b.timestamp).localeCompare(String(a.timestamp)); });
+        all.slice(SNAPSHOT_KEEP).forEach(function(s){ kmDb.del('snapshots', s.id).catch(function(){}); });
+        return true;
+    }).catch(function(err){
+        console.warn('Safety snapshot unavailable', err);
+        showAlert('Heads-up: this browser could not store a safety snapshot first.', 'info');
+        return false;
+    });
+}
+function takeSafetySnapshotManual(){
+    takeSafetySnapshot('manual').then(function(ok){ if(ok){ showAlert('Snapshot saved', 'success'); renderSnapshotList(); } });
+}
+function renderSnapshotList(){
+    var el = document.getElementById('snapshotList'); if(!el) return;
+    kmDb.getAll('snapshots').then(function(all){
+        all.sort(function(a, b){ return String(b.timestamp).localeCompare(String(a.timestamp)); });
+        if(!all.length){ el.innerHTML = '<p style="color:var(--text-secondary);font-size:.9em;">No snapshots yet.</p>'; return; }
+        el.innerHTML = all.map(function(s){
+            var c = s.counts || {};
+            var delId = escapeAttr(s.id);
+            return '<div class="backup-item"><div class="backup-info"><div class="backup-name">' + escapeHtml(new Date(s.timestamp).toLocaleString()) + '</div>'
+                + '<div class="backup-meta">' + escapeHtml(s.reason || '') + ' \u00b7 ' + (c.keys || 0) + ' keys, ' + (c.loans || 0) + ' loans</div></div>'
+                + '<div class="backup-actions"><button class="btn btn-sm btn-secondary" data-action="snap:restore" data-id="' + escapeAttr(s.id) + '">Restore</button> '
+                + '<button class="btn btn-sm btn-danger" data-action="snap:delete" data-id="' + delId + '">Delete</button></div></div>';
+        }).join('');
+    }).catch(function(){ el.innerHTML = '<p style="color:var(--text-secondary);font-size:.9em;">Snapshots aren\u2019t available in this browser (storage is blocked).</p>'; });
+}
+function applyDataReplace(data){
+    var keepBackups = appData.backups;
+    var curSettings = appData.settings;
+    var imported = Object.assign({}, data);
+    delete imported.backups;
+    appData = Object.assign({}, appData, imported);
+    appData.settings = Object.assign({}, curSettings, imported.settings || {});
+    appData.backups = keepBackups || [];
+    appData.version = (window.__buildVersion || appData.version);
+    if(!appData.metadata) appData.metadata = {};
+    appData.metadata.fileHandle = null;
+    ['keys','loans','sites','technicians','cabinets','audits','customers'].forEach(function(k){ if(!Array.isArray(appData[k])) appData[k] = []; });
+    saveAllDataToStorage();
+    if(typeof setVersionPill === 'function') setVersionPill();
+    updateDisplay();
+    loadPageContent(currentPage);
+}
+function restoreSnapshot(id){
+    kmDb.get('snapshots', id).then(function(snap){
+        if(!snap || !snap.data){ showAlert('Snapshot not found', 'error'); return; }
+        if(!confirm('Restore the snapshot from ' + new Date(snap.timestamp).toLocaleString() + ' (' + (snap.reason || '') + ')?\n\nCurrent data will be replaced. A new snapshot of the current data is taken first, so this can be undone.')) return;
+        takeSafetySnapshot('before restoring a snapshot');
+        applyDataReplace(snap.data);
+        showAlert('Snapshot restored', 'success');
+        renderSnapshotList();
+    }).catch(function(){ showAlert('Could not read that snapshot', 'error'); });
+}
+function deleteSnapshot(id){ kmDb.del('snapshots', id).then(renderSnapshotList).catch(function(){}); }
+function deleteAllSnapshots(){
+    if(!confirm('Delete all safety snapshots? They are your undo for imports, restores and Clear Storage.')) return;
+    kmDb.getAll('snapshots').then(function(all){ return Promise.all(all.map(function(s){ return kmDb.del('snapshots', s.id); })); })
+        .then(function(){ renderSnapshotList(); showAlert('Snapshots deleted', 'success'); }).catch(function(){});
+}
+
+/* ---- auto-save file handle survives reloads (stored in IndexedDB, permission re-granted on click) ---- */
+window.__autoSaveHandle = null;
+window.__autoSaveStoredHandle = null;
+window.__autoSaveNeedsPermission = false;
+function restoreAutoSaveHandle(){
+    if(!fileSystemSupported) return Promise.resolve();
+    return kmDb.get('handles', 'autosave').then(function(rec){
+        if(!rec || !rec.handle) return;
+        window.__autoSaveStoredHandle = rec.handle;
+        if(typeof rec.handle.queryPermission !== 'function'){ window.__autoSaveNeedsPermission = true; return; }
+        return rec.handle.queryPermission({ mode:'readwrite' }).then(function(p){
+            if(p === 'granted'){ window.__autoSaveHandle = rec.handle; window.__autoSaveNeedsPermission = false; }
+            else { window.__autoSaveNeedsPermission = true; }
+        });
+    }).catch(function(){ /* nothing stored, or storage blocked */ }).then(function(){
+        refreshFileSystemStatus();
+        if(appData.settings.fileSystemEnabled && appData.metadata && appData.metadata.autoSaveFile && !window.__autoSaveHandle){
+            showAlert('Auto-save file needs reconnecting - open Settings and click Reconnect.', 'info');
+        }
+    });
+}
+function reconnectAutoSaveFile(){
+    var h = window.__autoSaveStoredHandle;
+    if(!h || typeof h.requestPermission !== 'function'){ selectAutoSaveFile(); return; }
+    h.requestPermission({ mode:'readwrite' }).then(function(p){
+        if(p === 'granted'){
+            window.__autoSaveHandle = h; window.__autoSaveNeedsPermission = false;
+            showAlert('Auto-save reconnected', 'success');
+            saveToFileSystem();
+        } else { showAlert('Permission was not granted', 'error'); }
+        refreshFileSystemStatus();
+    }).catch(function(e){ showAlert('Could not reconnect: ' + e.message, 'error'); });
+}
+
+/* ---- renames keep their links (keys store the cabinet / technician NAME) ---- */
+function cascadeCabinetRename(cabinetId, oldName, newName){
+    if(!oldName || oldName === newName) return 0;
+    var n = 0;
+    (appData.keys || []).forEach(function(k){ if(k.location === oldName){ k.location = newName; n++; } });
+    (appData.audits || []).forEach(function(a){ if(a.cabinetId === cabinetId) a.cabinetName = newName; });
+    return n;
+}
+function cascadeTechnicianRename(oldName, newName){
+    if(!oldName || oldName === newName) return 0;
+    var n = 0;
+    (appData.keys || []).forEach(function(k){ if(k.assignedTechnician === oldName){ k.assignedTechnician = newName; n++; } });
+    (appData.loans || []).forEach(function(l){ if(l.keyCollectedBy === oldName) l.keyCollectedBy = newName; });
+    return n;
+}
+
+/* ---- Key IDs are barcode values: normalise and compare case-insensitively ---- */
+function normalizeKeyId(v){ return String(v == null ? '' : v).trim().toUpperCase().replace(/\s+/g, '-'); }
+function findKeyById(id){
+    var n = String(id == null ? '' : id).trim().toUpperCase();
+    if(!n) return null;
+    return getKeys().find(function(k){ return String(k.id).trim().toUpperCase() === n; }) || null;
+}
+
+function initStartupExtras(){
+    try { migrateInlineBackups(); } catch(e){ console.warn(e); }
+    try { restoreAutoSaveHandle(); } catch(e){ console.warn(e); }
+    try {
+        updateOperatorChip();
+        if(!getOperator() && !operatorPromptSkipped() && !document.getElementById('firstRunModal')){ setTimeout(showOperatorModal, 500); }
+    } catch(e){ console.warn(e); }
+}
+
+window.takeSafetySnapshot = takeSafetySnapshot;
+window.takeSafetySnapshotManual = takeSafetySnapshotManual;
+window.renderSnapshotList = renderSnapshotList;
+window.restoreSnapshot = restoreSnapshot;
+window.deleteSnapshot = deleteSnapshot;
+window.deleteAllSnapshots = deleteAllSnapshots;
+window.exportBackupById = exportBackupById;
+window.reconnectAutoSaveFile = reconnectAutoSaveFile;
+window.normalizeKeyId = normalizeKeyId;
+window.findKeyById = findKeyById;
+
+
+
+// ===================== v2.13.0: chain of custody, barcode scanning, tag tracking, site picker =====================
+/* ---- who is using the app (stamped on loans, returns, transfers and audits; kept on this device only) ---- */
+var OPERATOR_KEY = 'keyManagerOperator';
+function getOperator(){ try{ return (localStorage.getItem(OPERATOR_KEY) || '').trim(); }catch(e){ return ''; } }
+function setOperator(name){ try{ localStorage.setItem(OPERATOR_KEY, String(name || '').trim()); }catch(e){} updateOperatorChip(); }
+function updateOperatorChip(){
+    var el = document.getElementById('operatorName');
+    if(el) el.textContent = getOperator() || 'Set operator';
+}
+function showOperatorModal(){
+    var ex = document.getElementById('operatorModal'); if(ex) ex.remove();
+    var cur = getOperator();
+    var techs = getTechnicians().map(function(t){ return t.name; }).filter(Boolean);
+    var opts = '<option value="">\u2014 or pick from technicians \u2014</option>' + techs.map(function(n){ return '<option value="' + escapeAttr(n) + '"' + (n === cur ? ' selected' : '') + '>' + escapeHtml(n) + '</option>'; }).join('');
+    var modal = document.createElement('div');
+    modal.className = 'modal show'; modal.id = 'operatorModal';
+    modal.innerHTML =
+        '<div class="modal-content" style="max-width:460px;">'
+        + '<div class="modal-header"><h3 class="modal-title">Who is using Key Manager?</h3>'
+        + '<button class="modal-close" onclick="skipOperatorPrompt()">\u00d7</button></div>'
+        + '<div class="modal-body">'
+        + '<p style="color:var(--text-secondary);font-size:.9em;line-height:1.5;margin-bottom:14px;">Your name is stamped on loans, returns, transfers and audits so there\u2019s a clear chain of custody. It\u2019s remembered on this device only.</p>'
+        + '<div class="form-group"><label class="form-label">Your name</label><input type="text" id="operatorInput" class="form-input" value="' + escapeAttr(cur) + '" placeholder="e.g. Steven Jones" autocomplete="off"></div>'
+        + '<div class="form-group"><select id="operatorPick" class="form-select" onchange="if(this.value){ document.getElementById(\'operatorInput\').value = this.value; }">' + opts + '</select></div>'
+        + '</div>'
+        + '<div class="modal-footer"><button class="btn btn-secondary" onclick="skipOperatorPrompt()">Not now</button>'
+        + '<button class="btn btn-primary" onclick="saveOperatorModal()">Save</button></div>'
+        + '</div>';
+    document.body.appendChild(modal);
+    var f = document.getElementById('operatorInput'); if(f) f.focus();
+}
+function closeOperatorModal(){ var m = document.getElementById('operatorModal'); if(m) m.remove(); }
+function operatorPromptSkipped(){ try{ return sessionStorage.getItem('kmOperatorSkipped') === '1'; }catch(e){ return false; } }
+function skipOperatorPrompt(){ try{ sessionStorage.setItem('kmOperatorSkipped', '1'); }catch(e){} closeOperatorModal(); }
+function saveOperatorModal(){
+    var v = ((document.getElementById('operatorInput') || {}).value || '').trim();
+    if(!v){ showAlert('Enter your name', 'error'); return; }
+    setOperator(v); closeOperatorModal();
+    showAlert('Hello, ' + v + ' - your name will be stamped on what you do here', 'success');
+}
+
+/* ---- barcode scanning (USB / Bluetooth scanners type the code, then press Enter) ---- */
+function scanBeep(ok){
+    try{
+        var C = window.AudioContext || window.webkitAudioContext; if(!C) return;
+        var ctx = window.__scanCtx || (window.__scanCtx = new C());
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = ok ? 880 : 220; g.gain.value = 0.05;
+        o.connect(g); g.connect(ctx.destination);
+        o.start(); o.stop(ctx.currentTime + (ok ? 0.08 : 0.25));
+    }catch(e){}
+}
+function scanToast(msg, type){
+    var t = document.getElementById('scanToast');
+    if(!t){ t = document.createElement('div'); t.id = 'scanToast'; document.body.appendChild(t); }
+    t.textContent = msg;
+    t.className = 'scan-toast show ' + (type === 'error' ? 'error' : 'ok');
+    clearTimeout(window.__scanToastTimer);
+    window.__scanToastTimer = setTimeout(function(){ t.className = 'scan-toast'; }, 2400);
+    scanBeep(type !== 'error');
+}
+function _flashRow(row){
+    if(!row) return;
+    row.classList.add('scan-flash');
+    try{ row.scrollIntoView({ block:'center', behavior:'smooth' }); }catch(e){}
+    setTimeout(function(){ row.classList.remove('scan-flash'); }, 1300);
+}
+function handleScan(raw){
+    var code = String(raw == null ? '' : raw).trim();
+    if(!code) return;
+    var key = findKeyById(code);
+    // 1) a cabinet audit is open: a scan marks the key found
+    if(currentPage === 'audit' && typeof currentAudit !== 'undefined' && currentAudit){ return scanInAudit(code, key); }
+    // 2) the loan form is open: a scan picks the key
+    var lm = document.getElementById('loanModal');
+    if(lm && lm.classList.contains('show')){
+        if(!key){ scanToast('No key with ID ' + code, 'error'); return; }
+        if(!key.available){ scanToast(key.id + ' is already on loan', 'error'); return; }
+        setLoanKey(key.id); scanToast(key.id + ' selected for the loan', 'ok');
+        var cn = document.getElementById('customerName'); if(cn) cn.focus();
+        return;
+    }
+    if(!key){ scanToast('No key with ID \u201c' + code + '\u201d', 'error'); return; }
+    // 3) Key Transfer page: a scan ticks the key
+    if(currentPage === 'transfer'){ return scanInTransfer(key); }
+    // 4) anywhere else: open the key (Quick Loan / Return is one click away)
+    var staleDetails = document.getElementById('keyDetailsModal'); if(staleDetails) staleDetails.remove();
+    scanToast(key.id + (key.available ? ' \u2014 available' : ' \u2014 on loan'), 'ok');
+    showKeyDetails(key.id);
+}
+function prefillAuditKey(id){
+    var f = document.getElementById('auditKeyId');
+    if(f){ f.value = id; if(typeof auditKeyIdCheck === 'function') auditKeyIdCheck(); }
+}
+function scanInAudit(code, key){
+    if(!key){
+        scanToast('Unknown key ' + code + ' \u2014 register it', 'error');
+        auditAddKeyPrompt(); prefillAuditKey(normalizeKeyId(code)); return;
+    }
+    if(currentAudit.keyOrder.indexOf(key.id) === -1){
+        scanToast(key.id + ' is recorded in ' + (key.location || 'no cabinet') + ' \u2014 confirm the move', 'error');
+        auditAddKeyPrompt(); prefillAuditKey(key.id); return;
+    }
+    var res = currentAudit.results[key.id] || (currentAudit.results[key.id] = { status:null, notes:'' });
+    var row = Array.prototype.slice.call(document.querySelectorAll('[data-audit-row]')).filter(function(r){ return r.getAttribute('data-audit-row') === key.id; })[0];
+    if(res.status === 'onloan'){
+        scanToast(key.id + ' is recorded as ON LOAN but is here \u2014 check the loan', 'error'); _flashRow(row); return;
+    }
+    var already = (res.status === 'found');
+    res.status = 'found';
+    if(row){ Array.prototype.slice.call(row.querySelectorAll('.audit-mark')).forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-status') === 'found'); }); }
+    _flashRow(row);
+    if(typeof updateAuditProgress === 'function') updateAuditProgress();
+    var c = auditCounts();
+    scanToast(key.id + (already ? ' already marked found' : ' found') + ' \u2014 ' + (c.unset === 0 ? 'all keys checked' : (c.unset + ' left to check')), 'ok');
+}
+function scanInTransfer(key){
+    var holder = key.assignedTechnician;
+    if(!holder || holder === 'Unassigned'){ scanToast(key.id + ' is not assigned to a technician', 'error'); return; }
+    var fromSel = document.getElementById('transferFrom');
+    if(!fromSel) return;
+    if(!fromSel.value){
+        fromSel.value = holder;
+        if(fromSel.value !== holder){ scanToast(holder + ' is not in the Technicians list', 'error'); return; }
+        renderTransferKeys();
+    } else if(fromSel.value !== holder){
+        scanToast(key.id + ' is assigned to ' + holder + ', not ' + fromSel.value, 'error'); return;
+    }
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('.transfer-key-cb'));
+    var cb = boxes.filter(function(c){ return c.getAttribute('data-key-id') === key.id; })[0];
+    if(!cb){ scanToast(key.id + ' is not in the list', 'error'); return; }
+    cb.checked = true;
+    _flashRow(cb.closest ? cb.closest('tr') : null);
+    var n = boxes.filter(function(c){ return c.checked; }).length;
+    scanToast(key.id + ' ticked \u2014 ' + n + ' selected', 'ok');
+}
+(function initScanListener(){
+    if(window.__scanListenerBound) return; window.__scanListenerBound = true;
+    var buf = '', last = 0, MAX_GAP = 60;
+    document.addEventListener('keydown', function(e){
+        if(e.ctrlKey || e.metaKey || e.altKey) return;
+        var t = e.target, tag = (t && t.tagName) || '';
+        var editable = /^(INPUT|TEXTAREA|SELECT)$/.test(tag) || !!(t && t.isContentEditable);
+        if(editable){ buf = ''; return; }
+        var now = Date.now();
+        if(e.key === 'Enter' || e.key === 'Tab'){
+            if(buf.length >= 3 && (now - last) <= 120){
+                e.preventDefault(); e.stopPropagation();
+                var code = buf; buf = '';
+                handleScan(code);
+            } else { buf = ''; }
+            return;
+        }
+        if(!e.key || e.key.length !== 1) return;
+        if(now - last > MAX_GAP) buf = '';
+        buf += e.key; last = now;
+        if(buf.length >= 3){ e.preventDefault(); e.stopPropagation(); }
+    }, true);
+})();
+
+/* ---- tag tracking ---- */
+function openUntaggedTags(){
+    navigateToPage('keytags');
+    var s = document.getElementById('tagScope'); if(s){ s.value = 'untagged'; updateTagCount(); }
+}
+
+/* ---- site picker for the loan form (managed sites first, then sites seen on past loans) ---- */
+function getLoanSiteList(){
+    var seen = {}, out = [];
+    var keyOf = function(name, number){ return String(number || '').trim().toLowerCase() || ('name:' + String(name || '').trim().toLowerCase()); };
+    (appData.sites || []).forEach(function(st){
+        var k = keyOf(st.name, st.number); if(k === 'name:') return;
+        if(!seen[k]){ seen[k] = { name:st.name || '', number:st.number || '', address:st.address || '', count:0, managed:true }; out.push(seen[k]); }
+    });
+    getLoans().forEach(function(l){
+        var k = keyOf(l.siteName, l.siteNumber); if(k === 'name:') return;
+        if(!seen[k]){ seen[k] = { name:l.siteName || '', number:l.siteNumber || '', address:'', count:0, managed:false }; out.push(seen[k]); }
+        seen[k].count++;
+    });
+    out.sort(function(a, b){ return ((b.managed ? 1 : 0) - (a.managed ? 1 : 0)) || (b.count - a.count) || String(a.name).localeCompare(String(b.name)); });
+    return out;
+}
+function siteComboItems(q){
+    var ql = (q || '').toLowerCase();
+    return getLoanSiteList().filter(function(s){
+        if(!ql) return true;
+        return [s.name, s.number, s.address].map(function(x){ return String(x || '').toLowerCase(); }).join(' ').indexOf(ql) !== -1;
+    }).slice(0, 30).map(function(s){
+        return { value:s.number || s.name,
+                 main:s.name + (s.number ? (' \u00b7 ' + s.number) : '') + (s.managed ? ' \u2605' : ''),
+                 sub:[s.address, s.count ? (s.count + ' prior loan' + (s.count > 1 ? 's' : '')) : ''].filter(Boolean).join('  \u00b7  '),
+                 record:s };
+    });
+}
+function siteComboSelect(it){
+    var s = it.record || {};
+    var n = document.getElementById('siteName'), nu = document.getElementById('siteNumber');
+    if(n){ n.value = s.name || ''; n.classList.remove('invalid'); }
+    if(nu){ nu.value = s.number || ''; nu.classList.remove('invalid'); }
+    var hint = document.getElementById('siteHint');
+    if(hint){ hint.className = 'combo-hint ok'; hint.textContent = (s.managed ? 'Saved site' : 'Site used before') + ' loaded \u2014 you can edit any field.'; }
+}
+function siteComboInput(val){
+    var hint = document.getElementById('siteHint'); if(!hint) return;
+    var v = String(val || '').trim();
+    if(!v){ hint.className = 'combo-hint'; hint.textContent = ''; return; }
+    var exists = getLoanSiteList().some(function(s){ return String(s.name || '').toLowerCase() === v.toLowerCase(); });
+    hint.className = 'combo-hint ' + (exists ? 'ok' : 'new');
+    hint.textContent = exists ? 'Matches a known site \u2014 select it to fill the site number.' : 'New site \u2014 enter its number below.';
+}
+
+/* ---- printable handover receipt for key transfers ---- */
+function printTransferReceipt(t){
+    var techs = getTechnicians();
+    var info = function(name){ var x = techs.find(function(q){ return q.name === name; }) || {}; return { name:name, emp:x.employeeId || '', dept:x.department || '' }; };
+    var f = info(t.from), r = info(t.to);
+    var rows = t.keys.map(function(k, i){
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + escapeHtml(k.id) + '</strong></td><td>' + escapeHtml(k.description || '') + '</td><td>' + escapeHtml((k.location || '') + (k.locationNumber ? (' \u00b7 ' + k.locationNumber) : '')) + '</td></tr>';
+    }).join('');
+    var party = function(label, p){
+        return '<div class="b"><div class="l">' + label + '</div><div class="v">' + escapeHtml(p.name) + '</div><div class="s">' + escapeHtml([p.emp ? ('Employee ID ' + p.emp) : '', p.dept].filter(Boolean).join(' \u00b7 ') || '\u2014') + '</div></div>';
+    };
+    var when = new Date(t.when).toLocaleString();
+    var html = ''
+        + '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Key Handover Receipt - ' + escapeHtml(t.id) + '</title><style>'
+        + '@page{size:A4;margin:12mm;} body{font-family:-apple-system,Segoe UI,Arial,sans-serif;color:#1f2937;font-size:11px;margin:0;}'
+        + '.hd{background:#0b2942;color:#fff;padding:16px 20px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;}'
+        + '.hd .t1{font-size:16px;font-weight:800;letter-spacing:.5px;}.hd .t2{font-size:11px;opacity:.85;}.hd .rep{font-size:13px;font-weight:700;text-align:right;}'
+        + '.meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0;}'
+        + '.b{border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;}.l{font-size:8px;text-transform:uppercase;letter-spacing:.5px;color:#6b7280;}.v{font-size:13px;font-weight:700;margin-top:2px;}.s{font-size:10px;color:#6b7280;margin-top:2px;}'
+        + 'table{width:100%;border-collapse:collapse;font-size:10px;margin-top:6px;}th{background:#f3f4f6;text-align:left;padding:7px 8px;font-size:8px;text-transform:uppercase;letter-spacing:.4px;color:#6b7280;border-bottom:1px solid #e5e7eb;}td{padding:7px 8px;border-bottom:1px solid #eef0f2;vertical-align:top;}'
+        + '.stmt{margin:16px 0 4px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;font-size:10px;line-height:1.5;}'
+        + '.sign{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:34px;}.sline{border-bottom:1px solid #1f2937;height:34px;}.slabel{font-size:9px;color:#6b7280;margin-top:4px;}'
+        + '.foot{margin-top:22px;padding-top:8px;border-top:1px solid #e5e7eb;font-size:8px;color:#9ca3af;text-align:center;}'
+        + '.btnbar{margin-top:18px;text-align:center;}.btnbar button{padding:9px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer;}@media print{.btnbar{display:none;}}'
+        + '</style></head><body>'
+        + '<div class="hd"><div><div class="t1">BAI COMMUNICATIONS</div><div class="t2">Site Integrity Unit</div></div><div class="rep">KEY HANDOVER RECEIPT<br><span style="font-weight:400;font-size:10px;">' + escapeHtml(t.id) + '</span></div></div>'
+        + '<div class="meta">' + party('Handed over by', f) + party('Received by', r)
+        + '<div class="b"><div class="l">Date &amp; time</div><div class="v">' + escapeHtml(when) + '</div></div>'
+        + '<div class="b"><div class="l">Recorded by</div><div class="v">' + escapeHtml(t.operator || '\u2014') + '</div></div></div>'
+        + '<table><thead><tr><th>#</th><th>Key ID</th><th>Description</th><th>Cabinet / hook</th></tr></thead><tbody>' + rows + '</tbody></table>'
+        + '<div class="stmt">The receiving technician confirms they have taken custody of the ' + t.keys.length + ' key(s) listed above, will keep them secure, will not duplicate or share them, and will report any loss or damage immediately.</div>'
+        + '<div class="sign"><div><div class="sline"></div><div class="slabel"><strong>Handed over by</strong> &nbsp; ' + escapeHtml(f.name) + ' &nbsp; Date:</div></div>'
+        + '<div><div class="sline"></div><div class="slabel"><strong>Received by</strong> &nbsp; ' + escapeHtml(r.name) + ' &nbsp; Date:</div></div></div>'
+        + '<div class="foot">BAI Communications &middot; Site Integrity Unit &middot; ' + escapeHtml(t.id) + ' &middot; Generated ' + new Date().toLocaleString() + '</div>'
+        + '<div class="btnbar"><button onclick="window.print()">Print / Save as PDF</button></div>'
+        + '</body></html>';
+    var w = window.open('', '_blank', 'width=900,height=1000,scrollbars=yes');
+    if(!w){ showAlert('Pop-up blocked \u2014 allow pop-ups to print the receipt', 'error'); return; }
+    w.document.open(); w.document.write(html); w.document.close();
+    w.onload = function(){ try{ w.focus(); w.print(); }catch(e){} };
+}
+
+window.getOperator = getOperator;
+window.showOperatorModal = showOperatorModal;
+window.closeOperatorModal = closeOperatorModal;
+window.skipOperatorPrompt = skipOperatorPrompt;
+window.saveOperatorModal = saveOperatorModal;
+window.handleScan = handleScan;
+window.openUntaggedTags = openUntaggedTags;
 
 
 // Make functions globally accessible
