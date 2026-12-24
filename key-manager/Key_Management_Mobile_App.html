@@ -1,0 +1,1695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>KeyTech Mobile - Integrated</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: #2d3748;
+            overflow-x: hidden;
+            min-height: 100vh;
+        }
+
+        .phone-container {
+            max-width: 400px;
+            margin: 0 auto;
+            background: #f7fafc;
+            min-height: 100vh;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .status-bar {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        .sync-indicator {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .sync-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #48bb78;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .header {
+            background: white;
+            padding: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .tech-profile {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .tech-avatar {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+
+        .qr-scanner-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: #667eea;
+            color: white;
+            border: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            cursor: pointer;
+        }
+
+        .screen {
+            display: none;
+            padding-bottom: 70px;
+        }
+
+        .screen.active {
+            display: block;
+        }
+
+        .dashboard {
+            padding: 20px;
+        }
+
+        .quick-stats {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin-bottom: 25px;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            text-align: center;
+            transition: transform 0.3s;
+        }
+
+        .stat-card:active {
+            transform: scale(0.95);
+        }
+
+        .stat-number {
+            font-size: 32px;
+            font-weight: bold;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .stat-label {
+            font-size: 12px;
+            color: #718096;
+            text-transform: uppercase;
+            margin-top: 5px;
+        }
+
+        .key-list {
+            padding: 20px;
+        }
+
+        .key-card {
+            background: white;
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 15px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            transition: transform 0.3s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .key-card::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+        }
+
+        .key-card.unavailable::before {
+            background: linear-gradient(135deg, #f6ad55, #ed8936);
+        }
+
+        .key-card:active {
+            transform: scale(0.98);
+        }
+
+        .key-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .key-id {
+            font-weight: bold;
+            font-size: 18px;
+            color: #2d3748;
+        }
+
+        .key-status {
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .status-available {
+            background: #c6f6d5;
+            color: #22543d;
+        }
+
+        .status-onloan {
+            background: #fed7d7;
+            color: #742a2a;
+        }
+
+        .key-details {
+            font-size: 14px;
+            color: #4a5568;
+            margin-bottom: 15px;
+        }
+
+        .key-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .btn {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 10px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+        }
+
+        .btn-secondary {
+            background: #e2e8f0;
+            color: #2d3748;
+        }
+
+        .btn:active {
+            transform: scale(0.95);
+        }
+
+        .transfer-form {
+            padding: 20px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #2d3748;
+        }
+
+        .form-input, .form-select {
+            width: 100%;
+            padding: 12px 16px;
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            font-size: 16px;
+            background: white;
+            transition: border-color 0.3s;
+        }
+
+        .form-input:focus, .form-select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .form-textarea {
+            min-height: 100px;
+            resize: vertical;
+        }
+
+        .activity-list {
+            padding: 20px;
+        }
+
+        .activity-item {
+            background: white;
+            border-radius: 15px;
+            padding: 15px;
+            margin-bottom: 10px;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.1);
+            border-left: 3px solid #667eea;
+        }
+
+        .activity-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 5px;
+        }
+
+        .activity-action {
+            font-weight: 600;
+            color: #667eea;
+        }
+
+        .activity-time {
+            font-size: 11px;
+            color: #a0aec0;
+        }
+
+        .bottom-nav {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: white;
+            border-top: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-around;
+            padding: 8px 0;
+            box-shadow: 0 -5px 20px rgba(0,0,0,0.1);
+        }
+
+        .nav-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 8px 15px;
+            cursor: pointer;
+            transition: all 0.3s;
+            border: none;
+            background: none;
+            color: #a0aec0;
+            flex: 1;
+        }
+
+        .nav-item.active {
+            color: #667eea;
+        }
+
+        .nav-icon {
+            font-size: 20px;
+            margin-bottom: 3px;
+        }
+
+        .nav-label {
+            font-size: 10px;
+            font-weight: 600;
+        }
+
+        .floating-action-btn {
+            position: fixed;
+            bottom: 80px;
+            right: 20px;
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #48bb78, #38a169);
+            color: white;
+            border: none;
+            box-shadow: 0 5px 20px rgba(72, 187, 120, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            cursor: pointer;
+            transition: all 0.3s;
+            z-index: 100;
+        }
+
+        .floating-action-btn:active {
+            transform: scale(0.9);
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal.show {
+            display: flex;
+        }
+
+        .modal-content {
+            background: white;
+            border-radius: 20px;
+            width: 90%;
+            max-width: 350px;
+            padding: 20px;
+            max-height: 80vh;
+            overflow-y: auto;
+        }
+
+        .notification {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 15px 20px;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.2);
+            z-index: 2000;
+            display: none;
+            animation: slideDown 0.3s;
+        }
+
+        @keyframes slideDown {
+            from {
+                transform: translateX(-50%) translateY(-100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(-50%) translateY(0);
+                opacity: 1;
+            }
+        }
+
+        .notification.show {
+            display: block;
+        }
+
+        .notification.success {
+            border-left: 4px solid #48bb78;
+        }
+
+        .notification.error {
+            border-left: 4px solid #f56565;
+        }
+
+        .qr-scanner {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: black;
+            z-index: 3000;
+        }
+
+        .qr-scanner.active {
+            display: block;
+        }
+
+        .scanner-frame {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 250px;
+            height: 250px;
+            border: 3px solid white;
+            border-radius: 20px;
+        }
+
+        .scanner-line {
+            position: absolute;
+            width: 100%;
+            height: 2px;
+            background: #48bb78;
+            animation: scan 2s infinite;
+        }
+
+        @keyframes scan {
+            0%, 100% { top: 0; }
+            50% { top: 100%; }
+        }
+
+        .scanner-close {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 40px;
+            height: 40px;
+            background: white;
+            border-radius: 50%;
+            border: none;
+            font-size: 20px;
+            cursor: pointer;
+        }
+
+        .offline-indicator {
+            background: #fed7d7;
+            color: #742a2a;
+            padding: 5px 10px;
+            text-align: center;
+            font-size: 12px;
+            display: none;
+        }
+
+        .offline-indicator.show {
+            display: block;
+        }
+
+        .back-btn {
+            background: rgba(255,255,255,0.2);
+            border: none;
+            color: white;
+            padding: 8px 12px;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="phone-container">
+        <!-- Status Bar -->
+        <div class="status-bar">
+            <span>KeyTech Mobile</span>
+            <div class="sync-indicator">
+                <span class="sync-dot"></span>
+                <span id="syncStatus">Synced</span>
+            </div>
+        </div>
+
+        <!-- Offline Indicator -->
+        <div class="offline-indicator" id="offlineIndicator">
+            📵 Offline Mode - Changes will sync when connected
+        </div>
+
+        <!-- Header -->
+        <div class="header">
+            <div class="tech-profile">
+                <div class="tech-avatar" id="techAvatar">?</div>
+                <div>
+                    <div id="techName" style="font-weight: 600;">Not Set</div>
+                    <div id="techId" style="font-size: 12px; color: #718096;">Configure in Settings</div>
+                </div>
+            </div>
+            <button class="qr-scanner-btn" onclick="openQRScanner()">📷</button>
+        </div>
+
+        <!-- Dashboard Screen -->
+        <div class="screen active" id="dashboard">
+            <div class="dashboard">
+                <div class="quick-stats">
+                    <div class="stat-card" onclick="showScreen('keys')">
+                        <div class="stat-number" id="myKeysCount">0</div>
+                        <div class="stat-label">My Keys</div>
+                    </div>
+                    <div class="stat-card" onclick="showScreen('activity')">
+                        <div class="stat-number" id="todayActivityCount">0</div>
+                        <div class="stat-label">Today's Activity</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-number" id="availableCount">0</div>
+                        <div class="stat-label">Available</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-number" id="onLoanCount">0</div>
+                        <div class="stat-label">On Loan</div>
+                    </div>
+                </div>
+
+                <h3 style="margin: 20px 0 10px;">Recent Activity</h3>
+                <div id="recentActivity" class="activity-list">
+                    <!-- Recent activity will be loaded here -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Keys Screen -->
+        <div class="screen" id="keys">
+            <div class="header">
+                <button class="back-btn" onclick="showScreen('dashboard')">← Back</button>
+                <h1 style="color: white; font-size: 24px;">My Keys</h1>
+                <div style="width: 40px;"></div>
+            </div>
+            <div class="key-list">
+                <input type="text" class="form-input" placeholder="🔍 Search keys..." onkeyup="searchKeys(this.value)" style="margin-bottom: 20px;">
+                <div id="keysList">
+                    <!-- Keys will be loaded here -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Transfer Screen -->
+        <div class="screen" id="transfer">
+            <div class="header">
+                <button class="back-btn" onclick="showScreen('dashboard')">← Back</button>
+                <h1 style="color: white; font-size: 24px;">Transfer Key</h1>
+                <div style="width: 40px;"></div>
+            </div>
+            <div class="transfer-form">
+                <h2 style="margin-bottom: 20px;">Transfer Key</h2>
+                <div class="form-group">
+                    <label class="form-label">Select Key</label>
+                    <select class="form-select" id="transferKeySelect">
+                        <option value="">Choose a key...</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Transfer To</label>
+                    <select class="form-select" id="transferToSelect">
+                        <option value="">Select Technician</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Reason</label>
+                    <select class="form-select" id="transferReason">
+                        <option>Reassignment</option>
+                        <option>Vacation Coverage</option>
+                        <option>Emergency</option>
+                        <option>Other</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Notes</label>
+                    <textarea class="form-input form-textarea" id="transferNotes" placeholder="Additional notes..."></textarea>
+                </div>
+
+                <button class="btn btn-primary" style="width: 100%;" onclick="processTransfer()">Complete Transfer</button>
+            </div>
+        </div>
+
+        <!-- Activity Screen -->
+        <div class="screen" id="activity">
+            <div class="header">
+                <button class="back-btn" onclick="showScreen('dashboard')">← Back</button>
+                <h1 style="color: white; font-size: 24px;">Activity Log</h1>
+                <div style="width: 40px;"></div>
+            </div>
+            <div class="activity-list">
+                <h2 style="padding: 0 20px; margin: 20px 0;">Activity Log</h2>
+                <div id="activityLog">
+                    <!-- Activity log will be loaded here -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Settings Screen -->
+        <div class="screen" id="settings">
+            <div class="header">
+                <button class="back-btn" onclick="showScreen('dashboard')">← Back</button>
+                <h1 style="color: white; font-size: 24px;">Settings</h1>
+                <div style="width: 40px;"></div>
+            </div>
+            <div style="padding: 20px;">
+                <h2 style="margin-bottom: 20px;">Settings</h2>
+                
+                <div class="form-group">
+                    <label class="form-label">Select Your Profile *</label>
+                    <select class="form-select" id="settingsTechName" onchange="loadTechnicianProfile()">
+                        <option value="">Choose your name...</option>
+                    </select>
+                    <button class="btn btn-secondary" style="width: 100%; margin-top: 8px;" onclick="refreshTechnicianList()">
+                        🔄 Refresh Technician List
+                    </button>
+                </div>
+
+                <div id="techProfileDetails" style="display: none;">
+                    <div style="background: #e2e8f0; padding: 15px; border-radius: 10px; margin-bottom: 15px;">
+                        <h4 style="margin-bottom: 10px; font-size: 16px;">Profile Information</h4>
+                        <div style="font-size: 14px; line-height: 1.8;">
+                            <strong>Employee ID:</strong> <span id="displayTechId">-</span><br>
+                            <strong>Department:</strong> <span id="displayDepartment">-</span><br>
+                            <strong>Phone:</strong> <span id="displayPhone">-</span><br>
+                            <strong>Email:</strong> <span id="displayEmail">-</span><br>
+                            <strong>Status:</strong> <span id="displayStatus">-</span><br>
+                            <strong>Assigned Keys:</strong> <span id="displayAssignedKeys">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Sync Mode</label>
+                    <select class="form-select" id="syncMode">
+                        <option value="auto">Auto-sync (Real-time)</option>
+                        <option value="manual">Manual sync</option>
+                    </select>
+                </div>
+
+                <button class="btn btn-primary" style="width: 100%;" onclick="saveSettings()">Save Settings</button>
+                <button class="btn btn-secondary" style="width: 100%; margin-top: 10px;" onclick="forceSync()">Force Sync Now</button>
+                
+                <div style="margin-top: 20px; padding: 15px; background: #e2e8f0; border-radius: 10px;">
+                    <h3 style="margin-bottom: 10px; font-size: 16px;">Database Connection</h3>
+                    <p style="font-size: 14px; color: #4a5568; line-height: 1.6;">
+                        <strong>Status:</strong> <span id="dbStatusText" style="color: #48bb78;">✅ Connected to Desktop App</span><br>
+                        <strong>Storage:</strong> localStorage (shared)<br>
+                        <strong>Keys in DB:</strong> <span id="totalDbKeys">0</span><br>
+                        <strong>Technicians:</strong> <span id="totalDbTechs">0</span><br>
+                        <strong>Last Sync:</strong> <span id="lastSyncTime">Just now</span>
+                    </p>
+                    <button class="btn btn-secondary" style="width: 100%; margin-top: 10px;" onclick="testDatabaseConnection()">
+                        Test Connection
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- QR Scanner -->
+        <div class="qr-scanner" id="qrScanner">
+            <video id="scannerVideo" playsinline muted autoplay style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;"></video>
+            <div class="scanner-frame">
+                <div class="scanner-line"></div>
+            </div>
+            <div id="scannerStatus" style="position:absolute;left:0;right:0;top:72px;text-align:center;color:#fff;font-size:14px;padding:0 24px;text-shadow:0 1px 3px #000;">Point the camera at a key tag</div>
+            <div style="position:absolute;left:12px;right:12px;bottom:24px;display:flex;gap:8px;">
+                <input id="scannerManual" type="text" placeholder="...or type / scan a Key ID" autocapitalize="characters" autocomplete="off" style="flex:1;padding:12px;border-radius:10px;border:none;font-size:16px;" onkeydown="if(event.key==='Enter'){ submitManualScan(); }">
+                <button type="button" onclick="submitManualScan()" style="padding:12px 18px;border:none;border-radius:10px;background:#667eea;color:#fff;font-weight:600;font-size:15px;">Go</button>
+            </div>
+            <button class="scanner-close" onclick="closeQRScanner()">✖</button>
+        </div>
+
+        <!-- Bottom Navigation -->
+        <div class="bottom-nav">
+            <button class="nav-item active" onclick="showScreen('dashboard')">
+                <div class="nav-icon">🏠</div>
+                <div class="nav-label">Home</div>
+            </button>
+            <button class="nav-item" onclick="showScreen('keys')">
+                <div class="nav-icon">🔑</div>
+                <div class="nav-label">Keys</div>
+            </button>
+            <button class="nav-item" onclick="showScreen('transfer')">
+                <div class="nav-icon">↗️</div>
+                <div class="nav-label">Transfer</div>
+            </button>
+            <button class="nav-item" onclick="showScreen('activity')">
+                <div class="nav-icon">📋</div>
+                <div class="nav-label">Activity</div>
+            </button>
+            <button class="nav-item" onclick="showScreen('settings')">
+                <div class="nav-icon">⚙️</div>
+                <div class="nav-label">Settings</div>
+            </button>
+        </div>
+
+        <!-- Floating Action Button -->
+        <button class="floating-action-btn" onclick="quickStatusUpdate()">⚡</button>
+
+        <!-- Status Update Modal -->
+        <div id="statusModal" class="modal">
+            <div class="modal-content">
+                <h3 style="margin-bottom: 15px;">Quick Status Update</h3>
+                <div class="form-group">
+                    <label class="form-label">Select Key</label>
+                    <select class="form-select" id="statusKeySelect">
+                        <option value="">Choose a key...</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">New Status</label>
+                    <select class="form-select" id="newStatus">
+                        <option value="available">Available</option>
+                        <option value="unavailable">On Loan/Unavailable</option>
+                    </select>
+                </div>
+                <button class="btn btn-primary" style="width: 100%;" onclick="updateKeyStatus()">Update Status</button>
+                <button class="btn btn-secondary" style="width: 100%; margin-top: 10px;" onclick="closeModal('statusModal')">Cancel</button>
+            </div>
+        </div>
+
+        <!-- Notification -->
+        <div id="notification" class="notification">
+            <span id="notificationText"></span>
+        </div>
+    </div>
+
+    <script>
+        // Shared localStorage key (same as desktop app)
+        const STORAGE_KEY = 'keyManagerData';
+        const MOBILE_SETTINGS_KEY = 'KEYTECH_MOBILE_SETTINGS';
+        
+        // Current technician
+        let currentTech = {
+            id: null,
+            name: null,
+            department: null,
+            phone: null
+        };
+
+        // App data (synced from desktop)
+        let appData = {
+            keys: [],
+            technicians: [],
+            loans: [],
+            sites: [],
+            cabinets: [],
+            activity: []
+        };
+
+        // Load data from localStorage
+        function loadData() {
+            try {
+                // Load app data from desktop app
+                const stored = localStorage.getItem(STORAGE_KEY);
+                if (stored) {
+                    const parsedData = JSON.parse(stored);
+                    appData.keys = parsedData.keys || [];
+                    appData.technicians = parsedData.technicians || [];
+                    appData.loans = parsedData.loans || [];
+                    appData.sites = parsedData.sites || [];
+                    appData.cabinets = parsedData.cabinets || [];
+                }
+                
+                // Load mobile settings
+                const mobileSettings = localStorage.getItem(MOBILE_SETTINGS_KEY);
+                if (mobileSettings) {
+                    currentTech = JSON.parse(mobileSettings);
+                }
+                
+                // Initialize activity from desktop if not exists
+                if (!appData.activity) {
+                    appData.activity = [];
+                }
+                
+                updateDisplay();
+                updateTechnicianProfile();
+                updateDbInfo();
+            } catch (error) {
+                console.error('Load error:', error);
+                showNotification('Error loading data', 'error');
+            }
+        }
+
+        // Save data to localStorage
+        function saveData() {
+            try {
+                // Load current desktop data
+                const stored = localStorage.getItem(STORAGE_KEY);
+                let desktopData = stored ? JSON.parse(stored) : {};
+                
+                // Update with mobile changes
+                desktopData.keys = appData.keys;
+                desktopData.technicians = appData.technicians;
+                desktopData.loans = appData.loans;
+                
+                // Save back to localStorage
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(desktopData));
+                
+                updateSyncStatus('synced');
+                
+                // Trigger storage event for desktop app
+                window.dispatchEvent(new StorageEvent('storage', {
+                    key: STORAGE_KEY,
+                    newValue: JSON.stringify(desktopData),
+                    url: window.location.href
+                }));
+            } catch (error) {
+                console.error('Save error:', error);
+                updateSyncStatus('error');
+                showNotification('Error saving data', 'error');
+            }
+        }
+
+        // Add activity log entry
+        function addActivity(type, message, keyId = null) {
+            if (!appData.activity) {
+                appData.activity = [];
+            }
+            
+            appData.activity.push({
+                id: Date.now(),
+                type: type,
+                message: message,
+                timestamp: new Date().toISOString(),
+                techId: currentTech.id,
+                techName: currentTech.name,
+                keyId: keyId
+            });
+            
+            // Keep only last 100 activities
+            if (appData.activity.length > 100) {
+                appData.activity = appData.activity.slice(-100);
+            }
+        }
+
+        // Update technician profile display
+        function updateTechnicianProfile() {
+            const techName = document.getElementById('techName');
+            const techId = document.getElementById('techId');
+            const techAvatar = document.getElementById('techAvatar');
+            
+            if (currentTech.name && currentTech.id) {
+                techName.textContent = currentTech.name;
+                techId.textContent = currentTech.id;
+                const initials = currentTech.name.split(' ').map(n => n[0]).join('').toUpperCase();
+                techAvatar.textContent = initials;
+            } else {
+                techName.textContent = 'Not Set';
+                techId.textContent = 'Configure in Settings';
+                techAvatar.textContent = '?';
+            }
+        }
+
+        // Update database info
+        function updateDbInfo() {
+            document.getElementById('totalDbKeys').textContent = appData.keys.length;
+            document.getElementById('totalDbTechs').textContent = appData.technicians.length;
+            
+            // Update last sync time
+            const lastSyncEl = document.getElementById('lastSyncTime');
+            if (lastSyncEl) {
+                lastSyncEl.textContent = new Date().toLocaleTimeString();
+            }
+            
+            // Update status
+            const statusEl = document.getElementById('dbStatusText');
+            if (statusEl) {
+                if (appData.keys.length > 0 || appData.technicians.length > 0) {
+                    statusEl.innerHTML = '✅ Connected to Desktop App';
+                    statusEl.style.color = '#48bb78';
+                } else {
+                    statusEl.innerHTML = '⚠️ No data found';
+                    statusEl.style.color = '#f6ad55';
+                }
+            }
+        }
+
+        function testDatabaseConnection() {
+            const testBtn = event.target;
+            testBtn.textContent = 'Testing...';
+            testBtn.disabled = true;
+            
+            updateSyncStatus('syncing');
+            
+            setTimeout(() => {
+                // Try to load data
+                const stored = localStorage.getItem(STORAGE_KEY);
+                
+                if (stored) {
+                    try {
+                        const parsedData = JSON.parse(stored);
+                        const keysCount = parsedData.keys ? parsedData.keys.length : 0;
+                        const techsCount = parsedData.technicians ? parsedData.technicians.length : 0;
+                        
+                        testBtn.textContent = 'Test Connection';
+                        testBtn.disabled = false;
+                        updateSyncStatus('synced');
+                        
+                        showNotification(
+                            `✅ Connection successful!\n\nFound ${keysCount} keys and ${techsCount} technicians in database.`,
+                            'success'
+                        );
+                        
+                        // Reload data
+                        loadData();
+                        populateTechnicianDropdown();
+                    } catch (error) {
+                        testBtn.textContent = 'Test Connection';
+                        testBtn.disabled = false;
+                        updateSyncStatus('error');
+                        showNotification('Connection failed - Invalid data format', 'error');
+                    }
+                } else {
+                    testBtn.textContent = 'Test Connection';
+                    testBtn.disabled = false;
+                    updateSyncStatus('error');
+                    showNotification('No desktop database found. Please run desktop app first.', 'error');
+                }
+            }, 1500);
+        }
+
+        // Update sync status display
+        function updateSyncStatus(status = 'synced') {
+            const syncText = document.getElementById('syncStatus');
+            const syncDot = document.querySelector('.sync-dot');
+            
+            switch(status) {
+                case 'synced':
+                    syncText.textContent = 'Synced';
+                    syncDot.style.background = '#48bb78';
+                    break;
+                case 'syncing':
+                    syncText.textContent = 'Syncing...';
+                    syncDot.style.background = '#f6ad55';
+                    break;
+                case 'error':
+                    syncText.textContent = 'Sync Error';
+                    syncDot.style.background = '#f56565';
+                    break;
+            }
+        }
+
+        // Display functions
+        function updateDisplay() {
+            updateDashboard();
+            updateKeysList();
+            updateActivityLog();
+            updateTransferOptions();
+        }
+
+        function updateDashboard() {
+            if (!currentTech.name) {
+                document.getElementById('myKeysCount').textContent = '-';
+                document.getElementById('todayActivityCount').textContent = '-';
+                document.getElementById('availableCount').textContent = '-';
+                document.getElementById('onLoanCount').textContent = '-';
+                document.getElementById('recentActivity').innerHTML = `
+                    <div style="background: white; padding: 20px; border-radius: 15px; text-align: center; box-shadow: 0 3px 10px rgba(0,0,0,0.1);">
+                        <div style="font-size: 48px; margin-bottom: 10px;">⚙️</div>
+                        <h3 style="margin-bottom: 10px; color: #2d3748;">Welcome to KeyTech Mobile</h3>
+                        <p style="color: #718096; margin-bottom: 15px;">Please configure your technician profile to get started</p>
+                        <button onclick="showScreen('settings'); document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active')); document.querySelectorAll('.nav-item')[4].classList.add('active');" 
+                                style="padding: 12px 24px; background: linear-gradient(135deg, #667eea, #764ba2); color: white; border: none; border-radius: 10px; font-weight: 600; cursor: pointer;">
+                            Go to Settings
+                        </button>
+                    </div>
+                `;
+                return;
+            }
+            
+            // Get my keys
+            const myKeys = appData.keys.filter(k => k.assignedTechnician === currentTech.name);
+            const availableKeys = myKeys.filter(k => k.available);
+            const onLoanKeys = myKeys.filter(k => !k.available);
+            
+            const todayActivity = (appData.activity || []).filter(a => {
+                const actDate = new Date(a.timestamp).toDateString();
+                const today = new Date().toDateString();
+                return actDate === today && a.techName === currentTech.name;
+            });
+            
+            document.getElementById('myKeysCount').textContent = myKeys.length;
+            document.getElementById('todayActivityCount').textContent = todayActivity.length;
+            document.getElementById('availableCount').textContent = availableKeys.length;
+            document.getElementById('onLoanCount').textContent = onLoanKeys.length;
+            
+            // Recent activity
+            const recentActivity = (appData.activity || [])
+                .filter(a => a.techName === currentTech.name)
+                .slice(-5)
+                .reverse();
+            
+            const activityHtml = recentActivity.map(a => `
+                <div class="activity-item">
+                    <div class="activity-header">
+                        <span class="activity-action">${a.type.replace(/_/g, ' ').toUpperCase()}</span>
+                        <span class="activity-time">${formatTime(a.timestamp)}</span>
+                    </div>
+                    <div>${a.message}</div>
+                </div>
+            `).join('');
+            
+            document.getElementById('recentActivity').innerHTML = activityHtml || '<p style="text-align: center; color: #718096;">No recent activity</p>';
+        }
+
+        function updateKeysList() {
+            if (!currentTech.name) {
+                document.getElementById('keysList').innerHTML = '<p style="text-align: center; color: #718096; padding: 20px;">Configure technician in settings to view your keys</p>';
+                return;
+            }
+            
+            const myKeys = appData.keys.filter(k => k.assignedTechnician === currentTech.name);
+            
+            const keysHtml = myKeys.map(key => `
+                <div class="key-card ${!key.available ? 'unavailable' : ''}">
+                    <div class="key-header">
+                        <span class="key-id">${key.id}</span>
+                        <span class="key-status ${key.available ? 'status-available' : 'status-onloan'}">
+                            ${key.available ? 'Available' : 'On Loan'}
+                        </span>
+                    </div>
+                    <div class="key-details">
+                        <strong>${key.description}</strong><br>
+                        📍 ${key.location}<br>
+                        🔓 Hook: ${key.locationNumber || 'N/A'}<br>
+                        ${key.keyNumber && key.keyNumber !== 'Unspecified' ? `🔑 Key #: ${key.keyNumber}<br>` : ''}
+                        <small style="color: #a0aec0;">Assigned: ${key.assignedDate ? new Date(key.assignedDate).toLocaleDateString() : 'N/A'}</small>
+                    </div>
+                    ${key.available ? `
+                        <div class="key-actions">
+                            <button class="btn btn-primary" onclick="quickUpdateStatus('${key.id}')">Update</button>
+                            <button class="btn btn-secondary" onclick="initiateTransfer('${key.id}')">Transfer</button>
+                        </div>
+                    ` : `
+                        <div style="padding: 10px; background: #fed7d7; border-radius: 8px; margin-top: 10px; font-size: 13px;">
+                            ⚠️ Currently on loan - cannot update or transfer
+                        </div>
+                    `}
+                </div>
+            `).join('');
+            
+            document.getElementById('keysList').innerHTML = keysHtml || '<p style="text-align: center; color: #718096;">No keys assigned to you</p>';
+            
+            // Update status modal options
+            const statusSelect = document.getElementById('statusKeySelect');
+            const availableKeys = myKeys.filter(k => k.available);
+            statusSelect.innerHTML = '<option value="">Choose a key...</option>' + 
+                availableKeys.map(k => `<option value="${k.id}">${k.id} - ${k.description}</option>`).join('');
+        }
+
+        function updateActivityLog() {
+            if (!currentTech.name) {
+                document.getElementById('activityLog').innerHTML = '<p style="text-align: center; color: #718096; padding: 20px;">Configure technician in settings</p>';
+                return;
+            }
+            
+            const myActivity = (appData.activity || [])
+                .filter(a => a.techName === currentTech.name)
+                .slice(-20)
+                .reverse();
+            
+            const activityHtml = myActivity.map(a => `
+                <div class="activity-item">
+                    <div class="activity-header">
+                        <span class="activity-action">${a.type.replace(/_/g, ' ').toUpperCase()}</span>
+                        <span class="activity-time">${formatTime(a.timestamp)}</span>
+                    </div>
+                    <div>${a.message}</div>
+                </div>
+            `).join('');
+            
+            document.getElementById('activityLog').innerHTML = activityHtml || '<p style="text-align: center; color: #718096;">No activity recorded</p>';
+        }
+
+        function updateTransferOptions() {
+            if (!currentTech.name) return;
+            
+            const myKeys = appData.keys.filter(k => k.assignedTechnician === currentTech.name && k.available);
+            const otherTechs = appData.technicians.filter(t => t.name !== currentTech.name && t.status === 'Active');
+            
+            document.getElementById('transferKeySelect').innerHTML = 
+                '<option value="">Choose a key...</option>' +
+                myKeys.map(k => `<option value="${k.id}">${k.id} - ${k.description}</option>`).join('');
+            
+            document.getElementById('transferToSelect').innerHTML = 
+                '<option value="">Select Technician</option>' +
+                otherTechs.map(t => `<option value="${t.name}">${t.name} (${t.department || 'N/A'})</option>`).join('');
+        }
+
+        // Action functions
+        function showScreen(screenName) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById(screenName).classList.add('active');
+            
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            event.currentTarget.classList.add('active');
+            
+            // Refresh technician dropdown when opening settings
+            if (screenName === 'settings') {
+                populateTechnicianDropdown();
+            }
+            
+            updateDisplay();
+        }
+
+        function quickUpdateStatus(keyId) {
+            document.getElementById('statusKeySelect').value = keyId;
+            document.getElementById('statusModal').classList.add('show');
+        }
+
+        function initiateTransfer(keyId) {
+            document.getElementById('transferKeySelect').value = keyId;
+            showScreen('transfer');
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            document.querySelectorAll('.nav-item')[2].classList.add('active');
+        }
+
+        function quickStatusUpdate() {
+            if (!currentTech.name) {
+                showNotification('Please configure technician in settings first', 'error');
+                return;
+            }
+            document.getElementById('statusModal').classList.add('show');
+        }
+
+        function updateKeyStatus() {
+            const keyId = document.getElementById('statusKeySelect').value;
+            const newStatus = document.getElementById('newStatus').value;
+            
+            if (!keyId) {
+                showNotification('Please select a key', 'error');
+                return;
+            }
+            
+            const key = appData.keys.find(k => k.id === keyId);
+            if (!key) return;
+            
+            const oldStatus = key.available ? 'available' : 'on loan';
+            key.available = (newStatus === 'available');
+            
+            // Add to activity log
+            addActivity('status_update', `${keyId} status changed from ${oldStatus} to ${newStatus}`, keyId);
+            
+            updateSyncStatus('syncing');
+            saveData();
+            updateDisplay();
+            closeModal('statusModal');
+            showNotification(`${keyId} status updated`, 'success');
+        }
+
+        function processTransfer() {
+            const keyId = document.getElementById('transferKeySelect').value;
+            const toTechName = document.getElementById('transferToSelect').value;
+            const reason = document.getElementById('transferReason').value;
+            const notes = document.getElementById('transferNotes').value;
+            
+            if (!keyId || !toTechName) {
+                showNotification('Please select key and technician', 'error');
+                return;
+            }
+            
+            const key = appData.keys.find(k => k.id === keyId);
+            if (!key) return;
+            
+            // Update key assignment
+            const previousTech = key.assignedTechnician;
+            if (!key.assignmentHistory) key.assignmentHistory = [];
+            key.assignmentHistory.push({
+                action: 'transferred',
+                fromTechnician: previousTech || '',
+                toTechnician: toTechName,
+                date: new Date().toISOString(),
+                performedBy: currentTech.name || '',
+                notes: (reason || '') + (notes ? (' - ' + notes) : '')
+            });
+            key.assignedTechnician = toTechName;
+            key.assignedDate = new Date().toISOString().split('T')[0];
+            
+            // Add to activity log
+            addActivity('key_transfer', 
+                `${keyId} transferred from ${previousTech} to ${toTechName}. Reason: ${reason}${notes ? '. Notes: ' + notes : ''}`, 
+                keyId
+            );
+            
+            updateSyncStatus('syncing');
+            saveData();
+            updateDisplay();
+            
+            // Clear form
+            document.getElementById('transferKeySelect').value = '';
+            document.getElementById('transferToSelect').value = '';
+            document.getElementById('transferNotes').value = '';
+            
+            showNotification(`Key transferred to ${toTechName}`, 'success');
+            
+            // Go back to keys screen
+            showScreen('keys');
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            document.querySelectorAll('.nav-item')[1].classList.add('active');
+        }
+
+        function searchKeys(query) {
+            const cards = document.querySelectorAll('.key-card');
+            cards.forEach(card => {
+                const text = card.textContent.toLowerCase();
+                card.style.display = text.includes(query.toLowerCase()) ? 'block' : 'none';
+            });
+        }
+
+        function saveSettings() {
+            const selectedName = document.getElementById('settingsTechName').value;
+            
+            if (!selectedName) {
+                showNotification('Please select your technician profile', 'error');
+                return;
+            }
+            
+            // Find the selected technician from database
+            const tech = appData.technicians.find(t => t.name === selectedName);
+            
+            if (!tech) {
+                showNotification('Technician not found in database', 'error');
+                return;
+            }
+            
+            // Update current technician
+            currentTech.name = tech.name;
+            currentTech.id = tech.employeeId || tech.id;
+            currentTech.department = tech.department;
+            currentTech.phone = tech.phone;
+            currentTech.email = tech.email;
+            
+            // Save to localStorage
+            localStorage.setItem(MOBILE_SETTINGS_KEY, JSON.stringify(currentTech));
+            
+            updateDisplay();
+            updateTechnicianProfile();
+            showNotification('Profile saved successfully! You can now view your assigned keys.', 'success');
+        }
+
+        function populateTechnicianDropdown() {
+            const dropdown = document.getElementById('settingsTechName');
+            if (!dropdown) return;
+            
+            // Get active technicians from database
+            const activeTechs = appData.technicians.filter(t => t.status === 'Active');
+            
+            // Clear existing options except first
+            dropdown.innerHTML = '<option value="">Choose your name...</option>';
+            
+            if (activeTechs.length === 0) {
+                dropdown.innerHTML += '<option value="" disabled>No technicians found - Add technicians in desktop app</option>';
+                
+                // Show help message
+                const profileDetails = document.getElementById('techProfileDetails');
+                profileDetails.innerHTML = `
+                    <div style="background: #fed7d7; padding: 15px; border-radius: 10px; margin-top: 15px;">
+                        <div style="font-size: 14px; color: #742a2a;">
+                            <strong>⚠️ No Technicians Found</strong><br><br>
+                            Please add technicians in the desktop Key Manager application first:
+                            <ol style="margin: 10px 0; padding-left: 20px;">
+                                <li>Open desktop app</li>
+                                <li>Go to Technicians page</li>
+                                <li>Add your profile</li>
+                                <li>Return here and click "Refresh"</li>
+                            </ol>
+                        </div>
+                    </div>
+                `;
+                profileDetails.style.display = 'block';
+                return;
+            }
+            
+            // Add technicians to dropdown
+            activeTechs.forEach(tech => {
+                const option = document.createElement('option');
+                option.value = tech.name;
+                option.textContent = `${tech.name} - ${tech.department || 'N/A'} (${tech.employeeId || tech.id})`;
+                dropdown.appendChild(option);
+            });
+            
+            // Select current technician if set
+            if (currentTech.name) {
+                dropdown.value = currentTech.name;
+                loadTechnicianProfile();
+            }
+        }
+
+        function loadTechnicianProfile() {
+            const selectedName = document.getElementById('settingsTechName').value;
+            const profileDetails = document.getElementById('techProfileDetails');
+            
+            if (!selectedName) {
+                profileDetails.style.display = 'none';
+                return;
+            }
+            
+            // Find technician in database
+            const tech = appData.technicians.find(t => t.name === selectedName);
+            
+            if (!tech) {
+                profileDetails.style.display = 'none';
+                showNotification('Technician not found in database', 'error');
+                return;
+            }
+            
+            // Display profile details
+            document.getElementById('displayTechId').textContent = tech.employeeId || tech.id || 'N/A';
+            document.getElementById('displayDepartment').textContent = tech.department || 'N/A';
+            document.getElementById('displayPhone').textContent = tech.phone || 'N/A';
+            document.getElementById('displayEmail').textContent = tech.email || 'N/A';
+            
+            // Format status with color
+            const statusSpan = document.getElementById('displayStatus');
+            statusSpan.textContent = tech.status || 'N/A';
+            statusSpan.style.padding = '2px 8px';
+            statusSpan.style.borderRadius = '12px';
+            statusSpan.style.fontSize = '12px';
+            statusSpan.style.fontWeight = '600';
+            
+            if (tech.status === 'Active') {
+                statusSpan.style.background = '#c6f6d5';
+                statusSpan.style.color = '#22543d';
+            } else if (tech.status === 'On Leave') {
+                statusSpan.style.background = '#fed7d7';
+                statusSpan.style.color = '#742a2a';
+            } else {
+                statusSpan.style.background = '#e2e8f0';
+                statusSpan.style.color = '#4a5568';
+            }
+            
+            // Count assigned keys
+            const assignedKeys = appData.keys.filter(k => k.assignedTechnician === tech.name);
+            document.getElementById('displayAssignedKeys').textContent = assignedKeys.length;
+            
+            profileDetails.style.display = 'block';
+            
+            // Update the temp profile display at top
+            const tempAvatar = document.getElementById('techAvatar');
+            const initials = selectedName.split(' ').map(n => n[0]).join('').toUpperCase();
+            tempAvatar.textContent = initials;
+        }
+
+        function refreshTechnicianList() {
+            updateSyncStatus('syncing');
+            
+            // Reload data from desktop app
+            const stored = localStorage.getItem(STORAGE_KEY);
+            if (stored) {
+                try {
+                    const parsedData = JSON.parse(stored);
+                    appData.technicians = parsedData.technicians || [];
+                    
+                    // Repopulate dropdown
+                    populateTechnicianDropdown();
+                    
+                    updateSyncStatus('synced');
+                    showNotification(`Found ${appData.technicians.length} technicians`, 'success');
+                } catch (error) {
+                    console.error('Refresh error:', error);
+                    updateSyncStatus('error');
+                    showNotification('Failed to refresh technician list', 'error');
+                }
+            } else {
+                showNotification('No desktop database found. Please run desktop app first.', 'error');
+            }
+        }
+
+        function forceSync() {
+            updateSyncStatus('syncing');
+            loadData();
+            populateTechnicianDropdown();
+            updateDisplay();
+            updateDbInfo();
+            showNotification('Sync completed successfully', 'success');
+        }
+
+        // ===== Key tag scanning (v2.13.0): camera (BarcodeDetector, ZXing fallback) + typed / Bluetooth-scanner entry =====
+let scannerStream = null;
+        let scannerTimer = null;
+        let scannerDetector = null;
+        let scannerHandled = false;
+        let zxReader = null, zxCanvas = null;
+
+        function setScannerStatus(text) {
+            const el = document.getElementById('scannerStatus');
+            if (el) el.textContent = text;
+        }
+
+        function openQRScanner() {
+            document.getElementById('qrScanner').classList.add('active');
+            scannerHandled = false;
+            const manual = document.getElementById('scannerManual');
+            if (manual) manual.value = '';
+            startScannerCamera();
+        }
+
+        function closeQRScanner() {
+            scannerHandled = true;
+            if (scannerTimer) { clearTimeout(scannerTimer); scannerTimer = null; }
+            if (scannerStream) { scannerStream.getTracks().forEach(t => t.stop()); scannerStream = null; }
+            const video = document.getElementById('scannerVideo');
+            if (video) { try { video.pause(); } catch (e) {} video.srcObject = null; }
+            document.getElementById('qrScanner').classList.remove('active');
+        }
+
+        function loadScannerScript(src) {
+            return new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = src;
+                s.onload = resolve;
+                s.onerror = () => reject(new Error('load failed'));
+                document.head.appendChild(s);
+            });
+        }
+
+        async function startScannerCamera() {
+            const video = document.getElementById('scannerVideo');
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) {
+                setScannerStatus('The camera needs a secure (HTTPS) page. Type or scan the Key ID below instead.');
+                return;
+            }
+            setScannerStatus('Starting camera...');
+            try {
+                scannerStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+                if (scannerHandled) { closeQRScanner(); return; }   // closed while the permission prompt was open
+                video.srcObject = scannerStream;
+                await video.play();
+            } catch (err) {
+                setScannerStatus('Could not open the camera (' + (err && err.name ? err.name : 'error') + '). Type or scan the Key ID below instead.');
+                return;
+            }
+            scannerDetector = null;
+            if ('BarcodeDetector' in window) {
+                try { scannerDetector = new BarcodeDetector({ formats: ['code_128', 'code_39', 'qr_code'] }); }
+                catch (e) { try { scannerDetector = new BarcodeDetector(); } catch (e2) { scannerDetector = null; } }
+            }
+            if (!scannerDetector && !window.ZXing) {
+                setScannerStatus('Loading the scanner...');
+                try { await loadScannerScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js'); }
+                catch (e) { /* handled below */ }
+            }
+            if (!scannerDetector && !window.ZXing) {
+                setScannerStatus('Could not load the scanner. Type or scan the Key ID below instead.');
+                return;
+            }
+            setScannerStatus('Point the camera at a key tag');
+            scanLoop();
+        }
+
+        function decodeFrameWithZXing(video) {
+            if (!zxReader) {
+                zxReader = new ZXing.MultiFormatReader();
+                const hints = new Map();
+                hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_128, ZXing.BarcodeFormat.QR_CODE]);
+                hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+                zxReader.setHints(hints);
+                zxCanvas = document.createElement('canvas');
+            }
+            zxCanvas.width = video.videoWidth;
+            zxCanvas.height = video.videoHeight;
+            zxCanvas.getContext('2d').drawImage(video, 0, 0);
+            const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(zxCanvas)));
+            try { return zxReader.decode(bitmap).getText(); } catch (e) { return null; }
+        }
+
+        function scanLoop() {
+            const video = document.getElementById('scannerVideo');
+            const tick = async () => {
+                if (!scannerStream || scannerHandled) return;
+                try {
+                    if (video.readyState >= 2) {
+                        let value = null;
+                        if (scannerDetector) {
+                            const found = await scannerDetector.detect(video);
+                            if (found && found.length) value = found[0].rawValue;
+                        } else if (window.ZXing) {
+                            value = decodeFrameWithZXing(video);
+                        }
+                        if (value) { onScanSuccess(value); return; }
+                    }
+                } catch (e) { /* keep trying */ }
+                scannerTimer = setTimeout(tick, 250);
+            };
+            tick();
+        }
+
+        function onScanSuccess(raw) {
+            if (scannerHandled) return;
+            const code = String(raw || '').trim();
+            if (!code) return;
+            closeQRScanner();
+            handleScannedKey(code);
+        }
+
+        function submitManualScan() {
+            const el = document.getElementById('scannerManual');
+            const code = el ? el.value.trim() : '';
+            if (!code) { setScannerStatus('Type the Key ID first'); return; }
+            onScanSuccess(code);
+        }
+
+        function handleScannedKey(code) {
+            const norm = String(code).trim().toUpperCase();
+            const key = appData.keys.find(k => String(k.id).trim().toUpperCase() === norm);
+            if (!key) { showNotification('No key with ID ' + code, 'error'); return; }
+            if (!currentTech.name) { showNotification('Choose your technician profile in Settings first', 'error'); return; }
+            if (key.assignedTechnician === currentTech.name) {
+                showNotification('Scanned ' + key.id, 'success');
+                if (key.available) { quickUpdateStatus(key.id); }
+                else { showNotification(key.id + ' is on loan', 'success'); }
+                return;
+            }
+            const holder = (key.assignedTechnician && key.assignedTechnician !== 'Unassigned') ? key.assignedTechnician : 'nobody';
+            if (confirm(key.id + ' is assigned to ' + holder + '.\n\nTake it over (transfer it to you)?')) {
+                takeOverKey(key.id);
+            }
+        }
+
+        function takeOverKey(keyId) {
+            const key = appData.keys.find(k => k.id === keyId);
+            if (!key || !currentTech.name) { showNotification('Choose your technician profile in Settings first', 'error'); return; }
+            const prev = key.assignedTechnician;
+            if (prev === currentTech.name) { showNotification('You already hold ' + key.id, 'success'); return; }
+            const hadHolder = !!(prev && prev !== 'Unassigned');
+            if (!key.assignmentHistory) key.assignmentHistory = [];
+            key.assignmentHistory.push({
+                action: hadHolder ? 'transferred' : 'assigned',
+                fromTechnician: hadHolder ? prev : '',
+                previousTechnician: hadHolder ? prev : '',
+                toTechnician: currentTech.name,
+                date: new Date().toISOString(),
+                performedBy: currentTech.name,
+                notes: 'Taken over by scanning the key tag'
+            });
+            key.assignedTechnician = currentTech.name;
+            key.assignedDate = new Date().toISOString().split('T')[0];
+            addActivity('key_transfer', `${key.id} taken over from ${hadHolder ? prev : 'Unassigned'} by ${currentTech.name} (scanned)`, key.id);
+            updateSyncStatus('syncing');
+            saveData();
+            updateDisplay();
+            showNotification(key.id + ' is now assigned to you', 'success');
+        }
+
+        function closeModal(modalId) {
+            document.getElementById(modalId).classList.remove('show');
+        }
+
+        function showNotification(message, type = 'success') {
+            const notification = document.getElementById('notification');
+            const notificationText = document.getElementById('notificationText');
+            notificationText.textContent = message;
+            notification.className = `notification ${type} show`;
+            setTimeout(() => {
+                notification.classList.remove('show');
+            }, 3000);
+        }
+
+        function formatTime(timestamp) {
+            const date = new Date(timestamp);
+            const now = new Date();
+            const diff = now - date;
+            
+            if (diff < 60000) return 'Just now';
+            if (diff < 3600000) return Math.floor(diff / 60000) + ' min ago';
+            if (diff < 86400000) return Math.floor(diff / 3600000) + ' hours ago';
+            return date.toLocaleDateString();
+        }
+
+        // Check online/offline status
+        function updateConnectionStatus() {
+            const isOnline = navigator.onLine;
+            const indicator = document.getElementById('offlineIndicator');
+            
+            if (isOnline) {
+                indicator.classList.remove('show');
+                forceSync();
+            } else {
+                indicator.classList.add('show');
+            }
+        }
+
+        // Listen for storage changes (from desktop app)
+        window.addEventListener('storage', (e) => {
+            if (e.key === STORAGE_KEY) {
+                try {
+                    appData = JSON.parse(e.newValue);
+                    updateDisplay();
+                    showNotification('Data synced from desktop', 'success');
+                } catch (error) {
+                    console.error('Storage event error:', error);
+                }
+            }
+        });
+
+        // Listen for online/offline events
+        window.addEventListener('online', updateConnectionStatus);
+        window.addEventListener('offline', updateConnectionStatus);
+
+        // Auto-sync every 10 seconds
+        setInterval(() => {
+            if (navigator.onLine) {
+                const stored = localStorage.getItem(STORAGE_KEY);
+                if (stored) {
+                    try {
+                        const newData = JSON.parse(stored);
+                        const currentKeys = JSON.stringify(appData.keys);
+                        const newKeys = JSON.stringify(newData.keys);
+                        
+                        if (currentKeys !== newKeys) {
+                            appData.keys = newData.keys || [];
+                            appData.technicians = newData.technicians || [];
+                            appData.loans = newData.loans || [];
+                            appData.cabinets = newData.cabinets || [];
+                            
+                            updateDisplay();
+                            updateDbInfo();
+                            updateSyncStatus('synced');
+                            
+                            // Update dropdown if on settings screen
+                            const settingsScreen = document.getElementById('settings');
+                            if (settingsScreen.classList.contains('active')) {
+                                populateTechnicianDropdown();
+                            }
+                        }
+                    } catch (error) {
+                        console.error('Auto-sync error:', error);
+                    }
+                }
+            }
+        }, 10000);
+
+        // Initialize on load
+        window.addEventListener('DOMContentLoaded', () => {
+            loadData();
+            updateConnectionStatus();
+            populateTechnicianDropdown();
+            
+            // Update database info display
+            updateDbInfo();
+        });
+    </script>
+</body>
+</html>
