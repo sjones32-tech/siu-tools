@@ -1786,9 +1786,13 @@
 	   tag tracking (printed date per key, 'Untagged only' print scope, dashboard card, print-tag
 	   prompt on Add Key); printable handover receipt for transfers; site picker on the loan form;
 	   Technician report counts loans logged by the person (customers no longer listed as technicians). */
+	/* v2.13.1: key tags are no longer marked as printed the moment the print window opens. When you close it
+	   you are asked 'Did the tags print OK?' (Yes / Reprint / No); the answer is remembered across reloads and
+	   keys only count as tagged once confirmed. Recent print batches can be reprinted from the Key Tags page;
+	   'Already printed' scope + 'Mark these as not printed' + per-key toggle fix keys marked by v2.13.0. */
 	// Enhanced Data Structure with Metadata
 let appData = {
-    version: '2.13.0',
+    version: '2.13.1',
     metadata: {
         lastModified: null,
         lastBackup: null,
@@ -2492,7 +2496,7 @@ function showKeyDetails(keyId) {
                         ${key.keySN ? `<strong>Serial:</strong> ${key.keySN}<br>` : ''}
                         ${key.assignedTechnician ? `<strong>Assigned to:</strong> ${key.assignedTechnician}<br>` : ''}
                         <strong>Status:</strong> <span class="badge ${key.available ? 'badge-success' : 'badge-warning'}">${key.available ? 'Available' : 'On Loan'}</span><br>
-                        <strong>Tag:</strong> ${key.tagPrintedDate ? ('printed ' + key.tagPrintedDate) : 'not printed yet'}
+                        <strong>Tag:</strong> ${key.tagPrintedDate ? ('printed ' + escapeHtml(key.tagPrintedDate) + (key.tagPrintedBy ? (' by ' + escapeHtml(key.tagPrintedBy)) : '') + ' &middot; <a href="#" onclick="setKeyTagPrinted(\'' + key.id + '\', false); return false;">mark as not printed</a>') : ('not printed yet &middot; <a href="#" onclick="setKeyTagPrinted(\'' + key.id + '\', true); return false;">mark as printed</a>')}
                     </div>
                     ${loanInfo}
                     ${renderKeyHistoryHtml(key)}
@@ -6357,7 +6361,7 @@ function clearStorage() {
             kmDb.del('handles', 'autosave').catch(function(){});
             localStorage.clear();
             appData = {
-                version: '2.13.0',
+                version: '2.13.1',
                 metadata: {
                     lastModified: null,
                     lastBackup: null,
@@ -6671,6 +6675,10 @@ function dispatchTableAction(scope, action, id){
         if(action === 'delete') return deleteSnapshot(id);
     } else if(scope === 'tag'){
         if(action === 'print') return printKeyTag(id);
+    } else if(scope === 'tagbatch'){
+        if(action === 'yes') return confirmTagBatch(id, true);
+        if(action === 'no') return confirmTagBatch(id, false);
+        if(action === 'reprint') return reprintTagBatch(id);
     }
 }
 
@@ -8059,6 +8067,7 @@ window.openImportExport = openImportExport;
 function _tagKeysByScope(scope, cabinetName){
     var keys = getKeys();
     if(scope === 'untagged') return keys.filter(function(k){ return !k.tagPrintedDate; });
+    if(scope === 'tagged') return keys.filter(function(k){ return !!k.tagPrintedDate; });
     if(scope === 'available') return keys.filter(function(k){ return k.available !== false; });
     if(scope === 'onloan') return keys.filter(function(k){ return k.available === false; });
     if(scope === 'cabinet') return keys.filter(function(k){ return k.location === cabinetName; });
@@ -8080,9 +8089,10 @@ function loadKeyTagsContent(content){
     content.innerHTML = ''
         + '<div class="card"><div class="card-header"><div class="card-title">Key Tags</div></div>'
         + '<div class="card-body">'
+        + '<div id="tagPending"></div>'
         + '<p style="color:var(--text-secondary);font-size:.9em;margin-bottom:16px;">Generate scannable CODE128 tags for your keys. The barcode value is the <strong>Key ID</strong>, so a scan matches exactly what this app tracks.</p>'
         + '<div class="form-row">'
-        + '<div class="form-group"><label class="form-label">Which keys</label><select id="tagScope" class="form-select" onchange="updateTagCount()"><option value="all">All keys</option><option value="untagged">Untagged only (never printed)</option><option value="available">Available only</option><option value="onloan">On loan only</option><option value="cabinet">By cabinet</option></select></div>'
+        + '<div class="form-group"><label class="form-label">Which keys</label><select id="tagScope" class="form-select" onchange="updateTagCount()"><option value="all">All keys</option><option value="untagged">Untagged only (not confirmed printed)</option><option value="tagged">Already printed (to reprint)</option><option value="available">Available only</option><option value="onloan">On loan only</option><option value="cabinet">By cabinet</option></select></div>'
         + '<div class="form-group" id="tagCabinetWrap" style="display:none;"><label class="form-label">Cabinet</label><select id="tagCabinet" class="form-select" onchange="updateTagCount()">' + cabOpts + '</select></div>'
         + '</div>'
         + '<div class="form-row">'
@@ -8093,9 +8103,12 @@ function loadKeyTagsContent(content){
         + '<label class="check" style="margin:4px 0 14px;display:flex;align-items:center;gap:8px;font-size:.9em;"><input type="checkbox" id="tagShowLogo" checked style="width:auto;"> Show BAI logo on tags</label>'
         + '<div id="tagCount" style="font-size:.9em;color:var(--text-secondary);margin-bottom:14px;"></div>'
         + '<button class="btn btn-primary" onclick="generateKeyTagsFromForm()">\ud83c\udff7\ufe0f Generate &amp; print tags</button>'
-        + '<p style="font-size:.82em;color:var(--text-secondary);margin-top:10px;">Opens a print-ready A4 sheet in a new window. The barcode library loads online, so this step needs an internet connection.</p>'
+        + ' <button class="btn btn-secondary" onclick="clearTagStatusForScope()">Mark these as not printed</button>'
+        + '<p style="font-size:.82em;color:var(--text-secondary);margin-top:10px;">Opens a print-ready A4 sheet in a new window (needs an internet connection for the barcode library). When you close it you will be asked whether the tags printed - keys only count as tagged once you confirm.</p>'
+        + '<div id="tagBatches"></div>'
         + '</div></div>';
     updateTagCount();
+    renderTagBatches();
 }
 function generateKeyTagsFromForm(){
     var scope = (document.getElementById('tagScope') || {}).value || 'all';
@@ -8114,10 +8127,7 @@ function generateKeyTagsFromForm(){
 function printKeyTag(keyId){
     generateKeyTags([keyId], { width:37, height:21, copies:1, header:'BAI KEY', showLogo:true });
 }
-function generateKeyTags(keyIds, opts){
-    var allKeys = getKeys();
-    var list = keyIds.map(function(id){ return allKeys.find(function(k){ return k.id === id; }); }).filter(Boolean);
-    if(list.length === 0){ showAlert('No keys to tag', 'error'); return; }
+function _tagSheetHtml(list, opts){
     opts = opts || {};
     var W = opts.width || 37, H = opts.height || 21, copies = opts.copies || 1;
     var header = opts.header || 'BAI KEY', showLogo = opts.showLogo !== false;
@@ -8156,17 +8166,11 @@ function generateKeyTags(keyIds, opts){
         + '.toolbar button{padding:9px 18px;background:#0a52cc;color:#fff;border:none;border-radius:6px;font-size:14px;cursor:pointer;margin-left:8px}'
         + '@media print{.toolbar{display:none}}'
         + '</style></head><body>'
-        + '<div class="toolbar">' + list.length + ' key(s), ' + (list.length * copies) + ' tag(s)<button onclick="window.print()">Print</button></div>'
+        + '<div class="toolbar">' + list.length + ' key(s), ' + (list.length * copies) + ' tag(s)<button onclick="window.print()">Print</button><div style="font-size:12px;color:#555;margin-top:6px;">When you are done, close this window and confirm in Key Manager that the tags printed.</div></div>'
         + '<div class="sheet">' + labels + '</div>'
         + '<script>(function(){function r(){document.querySelectorAll("svg[data-code]").forEach(function(s){try{JsBarcode(s,s.getAttribute("data-code"),{format:"CODE128",width:' + modW.toFixed(2) + ',height:' + barH + ',displayValue:false,margin:2});}catch(e){}});setTimeout(function(){try{window.focus();window.print();}catch(e){}},250);}if(window.JsBarcode){r();}else{var n=0,t=setInterval(function(){n++;if(window.JsBarcode){clearInterval(t);r();}else if(n>100){clearInterval(t);var tb=document.querySelector(".toolbar");if(tb)tb.insertAdjacentHTML("beforeend","<div style=\'color:#b00;margin-top:8px\'>Barcode library did not load \u2014 check your internet connection, then use Print.</div>");}},50);}})();<\/script>'
         + '</body></html>';
-    var w = window.open('', '_blank', 'width=900,height=1000,scrollbars=yes');
-    if(!w){ showAlert('Pop-up blocked \u2014 allow pop-ups to generate tags', 'error'); return; }
-    w.document.open(); w.document.write(html); w.document.close();
-    var tagDay = new Date().toISOString().split('T')[0];
-    list.forEach(function(k){ k.tagPrintedDate = tagDay; });
-    markDataChanged();
-    if(currentPage === 'keytags') updateTagCount();
+    return html;
 }
 window.loadKeyTagsContent = loadKeyTagsContent;
 window.updateTagCount = updateTagCount;
@@ -8435,6 +8439,7 @@ function initStartupExtras(){
         updateOperatorChip();
         if(!getOperator() && !operatorPromptSkipped() && !document.getElementById('firstRunModal')){ setTimeout(showOperatorModal, 500); }
     } catch(e){ console.warn(e); }
+    try { setTimeout(promptPendingTagBatches, 1500); } catch(e){ console.warn(e); }
 }
 
 window.takeSafetySnapshot = takeSafetySnapshot;
@@ -8710,6 +8715,171 @@ window.skipOperatorPrompt = skipOperatorPrompt;
 window.saveOperatorModal = saveOperatorModal;
 window.handleScan = handleScan;
 window.openUntaggedTags = openUntaggedTags;
+
+
+
+// ===================== v2.13.1: tags only count as printed once you confirm they did =====================
+var TAG_BATCH_KEY = 'keyManagerTagBatches';
+var __tagWatch = {};
+function _loadTagBatches(){
+    try{ var a = JSON.parse(localStorage.getItem(TAG_BATCH_KEY) || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; }
+}
+function _saveTagBatches(list){
+    // newest first; never drop a batch that is still waiting for an answer, then fill up to 10 with the most recent others
+    var pending = list.filter(function(b){ return b.status === 'pending'; });
+    var others = list.filter(function(b){ return b.status !== 'pending'; }).slice(0, Math.max(0, 10 - pending.length));
+    var keep = pending.concat(others).sort(function(a, b){ return String(b.when).localeCompare(String(a.when)); });
+    try{ localStorage.setItem(TAG_BATCH_KEY, JSON.stringify(keep)); }catch(e){}
+    return keep;
+}
+function _batchSummary(b){
+    var n = b.keyIds.length * ((b.opts && b.opts.copies) || 1);
+    var ids = b.keyIds.slice(0, 4).join(', ') + (b.keyIds.length > 4 ? (' +' + (b.keyIds.length - 4) + ' more') : '');
+    return { n:n, ids:ids };
+}
+function _openTagWindow(html){
+    var w = window.open('', '_blank', 'width=900,height=1000,scrollbars=yes');
+    if(!w){ showAlert('Pop-up blocked \u2014 allow pop-ups to generate tags', 'error'); return null; }
+    w.document.open(); w.document.write(html); w.document.close();
+    return w;
+}
+function generateKeyTags(keyIds, opts){
+    var allKeys = getKeys();
+    var list = keyIds.map(function(id){ return allKeys.find(function(k){ return k.id === id; }); }).filter(Boolean);
+    if(list.length === 0){ showAlert('No keys to tag', 'error'); return; }
+    opts = opts || {};
+    var o = { width:opts.width || 37, height:opts.height || 21, copies:opts.copies || 1, header:opts.header || 'BAI KEY', showLogo:opts.showLogo !== false };
+    var w = _openTagWindow(_tagSheetHtml(list, o));
+    if(!w) return;
+    // The keys are NOT marked as tagged here - only when you confirm the print worked.
+    var batch = { id:'TAGB-' + Date.now(), when:new Date().toISOString(), by:getOperator(), keyIds:list.map(function(k){ return k.id; }), opts:o, status:'pending' };
+    var all = _loadTagBatches(); all.unshift(batch); _saveTagBatches(all);
+    watchTagWindow(batch.id, w);
+    renderTagBatches();
+}
+function watchTagWindow(batchId, w){
+    if(__tagWatch[batchId]) clearInterval(__tagWatch[batchId]);
+    __tagWatch[batchId] = setInterval(function(){
+        var closed = true; try{ closed = !!w.closed; }catch(e){}
+        if(closed){ clearInterval(__tagWatch[batchId]); delete __tagWatch[batchId]; promptTagConfirm(batchId); }
+    }, 600);
+}
+function promptTagConfirm(batchId){
+    var all = _loadTagBatches();
+    var b = all.find(function(x){ return x.id === batchId; });
+    if(!b || b.status !== 'pending') return;      // already answered (e.g. on the Key Tags page)
+    var ex = document.getElementById('tagConfirmModal'); if(ex) ex.remove();
+    var s = _batchSummary(b);
+    var more = all.filter(function(x){ return x.status === 'pending' && x.id !== b.id; }).length;
+    var id = escapeAttr(b.id);
+    var modal = document.createElement('div');
+    modal.className = 'modal show'; modal.id = 'tagConfirmModal';
+    modal.innerHTML =
+        '<div class="modal-content" style="max-width:500px;">'
+        + '<div class="modal-header"><h3 class="modal-title">Did the tags print OK?</h3><button class="modal-close" onclick="closeTagConfirm()">\u00d7</button></div>'
+        + '<div class="modal-body"><p style="line-height:1.55;margin-bottom:10px;"><strong>' + s.n + ' tag' + (s.n === 1 ? '' : 's') + '</strong> for ' + b.keyIds.length + ' key' + (b.keyIds.length === 1 ? '' : 's') + ': ' + escapeHtml(s.ids) + '</p>'
+        + '<p style="color:var(--text-secondary);font-size:.9em;line-height:1.5;">Keys only count as tagged once you confirm. If something went wrong choose <strong>Reprint</strong> or <strong>No</strong> \u2014 the keys stay in \u201cUntagged only\u201d, so nothing is lost.' + (more ? (' (' + more + ' other batch' + (more === 1 ? ' is' : 'es are') + ' also waiting \u2014 see Key Tags.)') : '') + '</p></div>'
+        + '<div class="modal-footer" style="flex-wrap:wrap;">'
+        + '<button class="btn btn-danger" onclick="confirmTagBatch(\'' + id + '\', false)">\u2717 No \u2014 not printed</button>'
+        + '<button class="btn btn-secondary" onclick="reprintFromPrompt(\'' + id + '\')">Reprint</button>'
+        + '<button class="btn btn-success" onclick="confirmTagBatch(\'' + id + '\', true)">\u2713 Yes, they printed</button>'
+        + '</div></div>';
+    document.body.appendChild(modal);
+}
+function closeTagConfirm(){ var m = document.getElementById('tagConfirmModal'); if(m) m.remove(); }
+function reprintFromPrompt(id){ closeTagConfirm(); reprintTagBatch(id); }
+function confirmTagBatch(id, ok){
+    closeTagConfirm();
+    var all = _loadTagBatches();
+    var b = all.find(function(x){ return x.id === id; });
+    if(!b) return;
+    if(!ok && b.status !== 'pending') return;
+    if(__tagWatch[id]){ clearInterval(__tagWatch[id]); delete __tagWatch[id]; }
+    if(ok){
+        var day = new Date().toISOString().split('T')[0], by = b.by || getOperator(), n = 0;
+        var keys = getKeys();
+        b.keyIds.forEach(function(kid){ var k = keys.find(function(x){ return x.id === kid; }); if(k){ k.tagPrintedDate = day; k.tagPrintedBy = by; n++; } });
+        b.status = 'printed';
+        markDataChanged();
+        showAlert(n + ' key(s) marked as tagged', 'success');
+    } else {
+        b.status = 'failed';
+        showAlert('Left as not printed \u2014 those keys stay in \u201cUntagged only\u201d. Use Reprint any time.', 'info');
+    }
+    b.confirmedAt = new Date().toISOString();
+    _saveTagBatches(all);
+    renderNeedsAttention();
+    updateTagCount();
+    renderTagBatches();
+}
+function reprintTagBatch(id){
+    var all = _loadTagBatches();
+    var b = all.find(function(x){ return x.id === id; });
+    if(!b){ showAlert('That print batch is no longer on this device', 'error'); return; }
+    var keys = getKeys();
+    var list = b.keyIds.map(function(kid){ return keys.find(function(k){ return k.id === kid; }); }).filter(Boolean);
+    if(list.length === 0){ showAlert('None of those keys exist any more', 'error'); return; }
+    var w = _openTagWindow(_tagSheetHtml(list, b.opts || {}));
+    if(!w) return;
+    if(b.status === 'failed'){ b.status = 'pending'; _saveTagBatches(all); }
+    if(b.status === 'pending'){ watchTagWindow(b.id, w); }
+    if(list.length < b.keyIds.length){ showAlert((b.keyIds.length - list.length) + ' key(s) from that batch no longer exist and were skipped', 'info'); }
+    renderTagBatches();
+}
+function renderTagBatches(){
+    var pendEl = document.getElementById('tagPending'), listEl = document.getElementById('tagBatches');
+    var all = _loadTagBatches();
+    var btn = function(b, label, cls, act){ return '<button class="btn btn-sm ' + cls + '" data-action="tagbatch:' + act + '" data-id="' + escapeAttr(b.id) + '">' + label + '</button>'; };
+    var line = function(b){ var s = _batchSummary(b); return escapeHtml(new Date(b.when).toLocaleString()) + ' \u00b7 ' + s.n + ' tag(s) \u00b7 ' + escapeHtml(s.ids) + (b.by ? (' \u00b7 ' + escapeHtml(b.by)) : ''); };
+    if(pendEl){
+        var pend = all.filter(function(b){ return b.status === 'pending'; });
+        pendEl.innerHTML = pend.length ? ('<div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 14px;margin-bottom:18px;">'
+            + '<div style="font-weight:700;margin-bottom:8px;">Did these tags print? <span style="font-weight:400;color:var(--text-secondary);font-size:.9em;">Keys only count as tagged once you confirm.</span></div>'
+            + pend.map(function(b){ return '<div class="backup-item" style="background:#fff;"><div class="backup-info"><div class="backup-meta">' + line(b) + '</div></div><div class="backup-actions">' + btn(b, '\u2713 Printed OK', 'btn-success', 'yes') + ' ' + btn(b, 'Reprint', 'btn-secondary', 'reprint') + ' ' + btn(b, '\u2717 Didn\u2019t print', 'btn-danger', 'no') + '</div></div>'; }).join('')
+            + '</div>') : '';
+    }
+    if(listEl){
+        var done = all.filter(function(b){ return b.status !== 'pending'; });
+        var badge = { printed:'<span class="badge badge-success">Printed OK</span>', failed:'<span class="badge badge-danger">Not printed</span>' };
+        listEl.innerHTML = done.length ? ('<div style="margin-top:24px;"><div style="font-weight:700;margin-bottom:8px;">Recent print batches <span style="font-weight:400;color:var(--text-secondary);font-size:.85em;">(this device)</span></div>'
+            + done.map(function(b){ var acts = btn(b, 'Reprint', 'btn-secondary', 'reprint') + (b.status === 'failed' ? (' ' + btn(b, 'Mark as printed', 'btn-success', 'yes')) : ''); return '<div class="backup-item"><div class="backup-info"><div class="backup-name">' + (badge[b.status] || '') + '</div><div class="backup-meta">' + line(b) + '</div></div><div class="backup-actions">' + acts + '</div></div>'; }).join('')
+            + '</div>') : '';
+    }
+}
+function promptPendingTagBatches(){
+    if(document.querySelector('.modal.show')) return;      // never stack on top of another dialog
+    var p = _loadTagBatches().filter(function(b){ return b.status === 'pending' && !__tagWatch[b.id]; });
+    if(p.length) promptTagConfirm(p[p.length - 1].id);      // oldest first
+}
+function clearTagStatusForScope(){
+    var scope = (document.getElementById('tagScope') || {}).value || 'all';
+    var cab = (document.getElementById('tagCabinet') || {}).value || '';
+    var keys = _tagKeysByScope(scope, cab).filter(function(k){ return !!k.tagPrintedDate; });
+    if(keys.length === 0){ showAlert('None of the selected keys are marked as printed', 'info'); return; }
+    if(!confirm('Clear the printed date on ' + keys.length + ' key(s)? They will show as untagged again so you can print them.')) return;
+    keys.forEach(function(k){ delete k.tagPrintedDate; delete k.tagPrintedBy; });
+    markDataChanged();
+    showAlert(keys.length + ' key(s) marked as not printed', 'success');
+    renderNeedsAttention();
+    updateTagCount();
+}
+function setKeyTagPrinted(keyId, printed){
+    var k = getKeys().find(function(x){ return x.id === keyId; });
+    if(!k) return;
+    if(printed){ k.tagPrintedDate = new Date().toISOString().split('T')[0]; k.tagPrintedBy = getOperator(); }
+    else { delete k.tagPrintedDate; delete k.tagPrintedBy; }
+    markDataChanged();
+    var m = document.getElementById('keyDetailsModal'); if(m) m.remove();
+    showKeyDetails(keyId);
+    renderNeedsAttention();
+    updateTagCount();
+}
+window.confirmTagBatch = confirmTagBatch;
+window.reprintTagBatch = reprintTagBatch;
+window.reprintFromPrompt = reprintFromPrompt;
+window.closeTagConfirm = closeTagConfirm;
+window.clearTagStatusForScope = clearTagStatusForScope;
+window.setKeyTagPrinted = setKeyTagPrinted;
 
 
 // Make functions globally accessible
