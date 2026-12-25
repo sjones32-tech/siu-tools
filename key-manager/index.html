@@ -1228,6 +1228,22 @@
         /* phone held sideways: little height, so the header scrolls away instead of staying pinned */
         @media (max-height: 500px) { html.phone .header { position:static; } html.phone .modal-content { max-height:98vh; }
                                       html.phone .sidebar-header { padding:10px 16px; } html.phone .nav-menu { padding:6px 0; } html.phone .nav-item { padding-top:9px; padding-bottom:9px; } }
+
+        /* ===== v2.16.0: sites on cabinets and keys ===== */
+        .cabinet-addr { margin:6px 0 10px; font-size:0.88em; color:var(--text-secondary); }
+        .cabinet-addr a { margin-left:8px; color:var(--primary); font-weight:600; text-decoration:none; }
+        .cabinet-addr a:hover { text-decoration:underline; }
+        #siteImportText { min-height:150px; }
+        .cabinet-info-row { flex-wrap:wrap; row-gap:4px; }
+        html.phone .cabinet-info-row { column-gap:18px; }
+        html.phone .cabinet-info-row > span { margin-left:0 !important; }
+        .data-table td.cell-mono { white-space:nowrap; }
+        .data-table .site-name { display:none; }
+        .data-table .site-only { display:inline-block; max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+        html.phone .data-table .site-name { display:inline; color:var(--text-secondary); font-size:0.9em; }
+        html.phone .data-table .site-only { max-width:none; white-space:normal; }
+        /* the Keys table gained a column; slimmer side padding (this table only) keeps its rows as compact as before */
+        .keys-table thead th, .keys-table tbody td { padding-left:8px; padding-right:8px; }
     </style>
 <script id="kmViewEarly">(function(){try{var m=localStorage.getItem('keyManagerViewMode');var p=m==='phone'||(m!=='desktop'&&window.matchMedia&&window.matchMedia('(max-width: 900px), (max-height: 500px) and (max-width: 1000px)').matches);document.documentElement.classList.toggle('phone',!!p);if(m==='desktop'&&Math.min(screen.width,screen.height)<700){var v=document.querySelector('meta[name="viewport"]');if(v)v.setAttribute('content','width=1200');}}catch(e){}})();</script>
 </head>
@@ -1464,6 +1480,12 @@
                     <label class="form-label">Description</label>
                     <input type="text" id="keyDesc" class="form-input" placeholder="e.g., Main entrance key">
                 </div>
+				<div class="form-section" style="margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--border);">
+				<div style="font-weight: 600; color: var(--text-primary); margin-bottom: 15px; font-size: 0.95em;">
+				   Site <span style="font-weight:400;color:var(--text-secondary);">(the site this key opens - optional)</span>
+				</div>
+				<div id="keySiteFields"></div>
+				</div>
 				<div class="form-section" style="margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--border);">
 				<div style="font-weight: 600; color: var(--text-primary); margin-bottom: 15px; font-size: 0.95em;">
 				   Key Cabinet Information
@@ -1929,9 +1951,12 @@
 	/* v2.15.0: pages fit a phone - the page no longer zooms out to ~1000px: header regrouped, drawer menu with backdrop, 2-column stat cards,
 	   tables stack into labelled cards, dialogs become bottom sheets, 16px fields / 42px touch targets. Settings > Display (and the menu button)
 	   choose Auto / Phone / Desktop sizing. */
+	/* v2.16.0: SITES and SITE NUMBERS on cabinets (where the cabinet is: site + room, address and map link, find box) and on keys (the site a key opens:
+	   Keys table column, search, key details, auto-fills the loan's site). Sites page: search, cabinet/key/loan counts, duplicate site-number guard,
+	   bulk import (paste from Excel or load a CSV). Editing a saved site refreshes the cabinets and keys that use it. */
 	// Enhanced Data Structure with Metadata
 let appData = {
-    version: '2.15.0',
+    version: '2.16.0',
     metadata: {
         lastModified: null,
         lastBackup: null,
@@ -2266,9 +2291,12 @@ function showAddCabinetModal() {
                     <label class="form-label">Cabinet Name *</label>
                     <input type="text" id="cabinetName" class="form-input" placeholder="e.g., Sydney Office - Main Cabinet">
                 </div>
+                <div style="font-weight:600;font-size:.95em;margin:2px 0 8px;">Where is it?</div>
+                ${siteFieldsHtml('cabSite', null)}
                 <div class="form-group">
-                    <label class="form-label">Location *</label>
+                    <label class="form-label">Location in the building / room</label>
                     <input type="text" id="cabinetLocation" class="form-input" placeholder="e.g., Level 3, Room 301">
+                    <div class="combo-hint">Enter a site, a location, or both.</div>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Capacity *</label>
@@ -2286,7 +2314,7 @@ function showAddCabinetModal() {
         </div>
     `;
     document.body.appendChild(modal);
-	
+    bindSiteFields('cabSite');
 }
 
 
@@ -2296,9 +2324,14 @@ function addCabinet() {
     const location = document.getElementById('cabinetLocation').value.trim();
     const capacity = parseInt(document.getElementById('cabinetCapacity').value);
     const description = document.getElementById('cabinetDesc').value.trim();
+    const sf = readSiteFields('cabSite');
     
-    if (!name || !location || !capacity) {
+    if (!name || !capacity) {
         showAlert('Please fill in all required fields', 'error');
+        return;
+    }
+    if (!location && !sf.siteName && !sf.siteNumber) {
+        showAlert('Add a site or a location for the cabinet', 'error');
         return;
     }
     
@@ -2306,11 +2339,15 @@ function addCabinet() {
         showAlert('A cabinet with that name already exists', 'error');
         return;
     }
+    if (sf.addToList) { const ns = addManagedSiteFrom(sf); sf.siteId = ns.id; sf.siteName = ns.name; sf.siteNumber = ns.number; }
     
     appData.cabinets.push({
         id: 'CAB-' + Date.now(),
         name: name,
         location: location,
+        siteId: sf.siteId,
+        siteName: sf.siteName,
+        siteNumber: sf.siteNumber,
         capacity: capacity,
         description: description,
         createdDate: new Date().toISOString().split('T')[0],
@@ -2346,11 +2383,14 @@ function editCabinet(cabinetId) {
             <div class="modal-body">
                 <div class="form-group">
                     <label class="form-label">Cabinet Name *</label>
-                    <input type="text" id="editCabinetName" class="form-input" value="${cabinet.name}">
+                    <input type="text" id="editCabinetName" class="form-input" value="${escapeAttr(cabinet.name)}">
                 </div>
+                <div style="font-weight:600;font-size:.95em;margin:2px 0 8px;">Where is it?</div>
+                ${siteFieldsHtml('ecabSite', cabinet)}
                 <div class="form-group">
-                    <label class="form-label">Location *</label>
-                    <input type="text" id="editCabinetLocation" class="form-input" value="${cabinet.location}">
+                    <label class="form-label">Location in the building / room</label>
+                    <input type="text" id="editCabinetLocation" class="form-input" value="${escapeAttr(cabinet.location || '')}">
+                    <div class="combo-hint">Enter a site, a location, or both.</div>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Capacity *</label>
@@ -2358,16 +2398,17 @@ function editCabinet(cabinetId) {
                 </div>
                 <div class="form-group">
                     <label class="form-label">Description</label>
-                    <textarea id="editCabinetDesc" class="form-textarea">${cabinet.description || ''}</textarea>
+                    <textarea id="editCabinetDesc" class="form-textarea">${escapeHtml(cabinet.description || '')}</textarea>
                 </div>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" onclick="closeModal('editCabinetModal')">Cancel</button>
-                <button class="btn btn-primary" onclick="updateCabinet('${cabinetId}')">Update Cabinet</button>
+                <button class="btn btn-primary" onclick="updateCabinet('${jsAttr(cabinetId)}')">Update Cabinet</button>
             </div>
         </div>
     `;
    document.body.appendChild(modal);
+   bindSiteFields('ecabSite');
 }
 
 // Update Cabinet
@@ -2379,8 +2420,15 @@ function updateCabinet(cabinetId) {
     const newCabinetName = document.getElementById('editCabinetName').value.trim();
     if (!newCabinetName) { showAlert('Cabinet name is required', 'error'); return; }
     if (appData.cabinets.some(c => c.id !== cabinet.id && String(c.name).toLowerCase() === newCabinetName.toLowerCase())) { showAlert('Another cabinet already uses that name', 'error'); return; }
+    const sf = readSiteFields('ecabSite');
+    const loc = document.getElementById('editCabinetLocation').value.trim();
+    if (!loc && !sf.siteName && !sf.siteNumber) { showAlert('Add a site or a location for the cabinet', 'error'); return; }
+    if (sf.addToList) { const ns = addManagedSiteFrom(sf); sf.siteId = ns.id; sf.siteName = ns.name; sf.siteNumber = ns.number; }
     cabinet.name = newCabinetName;
-    cabinet.location = document.getElementById('editCabinetLocation').value.trim();
+    cabinet.location = loc;
+    cabinet.siteId = sf.siteId;
+    cabinet.siteName = sf.siteName;
+    cabinet.siteNumber = sf.siteNumber;
     cabinet.capacity = parseInt(document.getElementById('editCabinetCapacity').value);
     cabinet.description = document.getElementById('editCabinetDesc').value.trim();
     const movedKeys = cascadeCabinetRename(cabinet.id, oldCabinetName, cabinet.name);
@@ -2629,6 +2677,7 @@ function showKeyDetails(keyId) {
                     <h4>${key.id}</h4>
                     <p>${key.description}</p>
                     <div style="margin-top: 10px;">
+                        ${siteLabel(key) ? ('<strong>Site:</strong> ' + escapeHtml(siteLabel(key)) + (siteOf(key).address ? (' <a href="' + mapsUrl(siteOf(key).address) + '" target="_blank" rel="noopener">\ud83d\udccd Map</a>') : '') + '<br>') : ''}
                         <strong>Location:</strong> ${key.location}<br>
                         <strong>Hook:</strong> ${key.locationNumber}<br>
                         ${key.keyNumber ? `<strong>Key Number:</strong> ${key.keyNumber}<br>` : ''}
@@ -3370,6 +3419,9 @@ function handleFileUpload(event) {
 					
                         assignedTechnician: row.assignedTechnician || row.AssignedTechnician || 'Unassigned',
                         assignedDate: row.assignedDate || row.AssignedDate || null,
+                        siteId: row.siteId || '',
+                        siteName: row.siteName || row.SiteName || '',
+                        siteNumber: row.siteNumber != null ? String(row.siteNumber) : (row.SiteNumber != null ? String(row.SiteNumber) : ''),
                         available: row.available === true || row.available === 'Yes' || row.Available === 'Yes' || row.Available === true
                     }));
                     imported.keys = appData.keys.length;
@@ -3719,6 +3771,7 @@ function loadKeyCabinetContent(content) {
 				
             </div>
             <div class="card-body">
+                ${cabinets.length >= 4 ? '<input type="text" id="cabinetFind" class="form-input" placeholder="Find a cabinet by name, site number or location..." autocomplete="off" oninput="onCabinetFind(this.value)" style="margin-bottom:14px;max-width:440px;">' : ''}
                 <!-- Cabinet Visual Overview -->
                 <div class="tabs-container" style="margin-bottom: 30px;">
                     <div class="tabs-header">
@@ -3726,9 +3779,9 @@ function loadKeyCabinetContent(content) {
                             const u = keys.filter(k => k.location === cab.name).length;
                             const cap = cab.capacity || 50;
                             return `
-                            <button class="tab-button ${index === 0 ? 'active' : ''}" data-tab="cabinet-${cab.id}" title="${escapeAttr(cab.name)} \u2014 ${escapeAttr(cab.location||'')}">
+                            <button class="tab-button ${index === 0 ? 'active' : ''}" data-tab="cabinet-${cab.id}" data-hay="${escapeAttr([cab.name, siteLabel(cab), cab.location].filter(Boolean).join(' '))}" title="${escapeAttr(cab.name)} \u2014 ${escapeAttr(cabinetWhere(cab))}">
                                 <span class="tab-cab-name">${escapeHtml(cab.name)}</span>
-                                <span class="tab-cab-meta">${escapeHtml(cab.location||'')} \u00b7 ${u}/${cap}</span>
+                                <span class="tab-cab-meta">${escapeHtml([(siteOf(cab).number || siteOf(cab).name), cab.location, (u + '/' + cap)].filter(Boolean).join(' \u00b7 '))}</span>
                             </button>
                             `;
                         }).join('')}
@@ -3784,6 +3837,7 @@ function showAddKeyToCabinet(cabinetId, cabinetName) {
     locationField.value = cabinetName;
     populateKeyCabinetSelect();
     syncKeyCabinetSelect();
+    renderKeySiteFields(null);
     
     // Get next available hook number for this cabinet
     const keys = getKeys();
@@ -3972,13 +4026,7 @@ function loadCustomersContent(content) {
     displayCustomers();
 }
 
-function loadSitesContent(content) {
-    content.innerHTML = ''
-        + '<div class="card"><div class="card-header"><div class="card-title">Site Locations</div>'
-        + '<button class="btn btn-sm btn-primary" onclick="showSiteModal()"><span>+</span> Add Site</button>'
-        + '</div><div class="card-body"><div id="sitesList"></div></div></div>';
-    displaySites();
-}
+// (loadSitesContent now lives in the v2.16.0 sites module)
 
 function loadReportsContent(content) {
     content.innerHTML = ''
@@ -4422,48 +4470,7 @@ function displayCustomers() {
     }).join('');
 }
 
-function displaySites() {
-    var container = document.getElementById('sitesList');
-    if (!container) return;
-    var loans = getLoans();
-    var derived = {};
-    loans.forEach(function(l){
-        var k = (l.siteNumber||'').trim() || ('name:' + ((l.siteName||'').toLowerCase().trim()));
-        if (k === 'name:' || k === '') return;
-        if (!derived[k]) derived[k] = { name:l.siteName||'', number:l.siteNumber||'', loans:[] };
-        derived[k].loans.push(l);
-    });
-    var managed = (appData.sites||[]);
-    var rows = [], used = {};
-    managed.forEach(function(st){
-        var k = (st.number||'').trim() || ('name:' + ((st.name||'').toLowerCase().trim()));
-        used[k] = true;
-        var dd = derived[k];
-        rows.push({ managed:true, id:st.id, name:st.name||'', number:st.number||'', address:st.address||'', notes:st.notes||'', loans: dd ? dd.loans : [] });
-    });
-    Object.keys(derived).forEach(function(k){
-        if (used[k]) return;
-        var dd = derived[k];
-        rows.push({ managed:false, name:dd.name, number:dd.number, address:'', notes:'', loans:dd.loans });
-    });
-    if (rows.length === 0) {
-        container.innerHTML = '<div class="empty-state"><div class="empty-icon">\ud83c\udfe2</div><div class="empty-text">No sites recorded</div><div style="margin-top:12px;"><button class="btn btn-primary" onclick="showSiteModal()">+ Add Site</button></div></div>';
-        return;
-    }
-    rows.sort(function(a,b){ return ((b.managed?1:0)-(a.managed?1:0)) || String(a.name).localeCompare(String(b.name)); });
-    container.innerHTML = rows.map(function(st){
-        var lastLoan = st.loans.length ? st.loans[st.loans.length-1] : null;
-        var badge = st.managed ? '<span class="badge badge-info">Managed</span>' : '<span class="badge" style="background:var(--bg-secondary);color:var(--text-secondary);">From loans</span>';
-        var actions = st.managed
-            ? '<button class="btn btn-sm btn-secondary" onclick="showSiteModal(\'' + escapeAttr(st.id) + '\')">Edit</button> <button class="btn btn-sm btn-danger" onclick="deleteSite(\'' + escapeAttr(st.id) + '\')">Delete</button>'
-            : '<button class="btn btn-sm btn-primary" onclick="promoteSiteFromLoans(\'' + jsAttr(st.name) + '\',\'' + jsAttr(st.number) + '\')">Save as managed</button>';
-        return '<div class="key-item"><div class="key-header"><div style="flex:1;">'
-            + '<div class="key-id">' + escapeHtml(st.name||'\u2014') + ' ' + badge + '</div>'
-            + '<div class="key-details"><strong>Site Number:</strong> ' + escapeHtml(st.number||'\u2014') + (st.address ? ('<br><strong>Address:</strong> ' + escapeHtml(st.address)) : '') + (st.notes ? ('<br><strong>Notes:</strong> ' + escapeHtml(st.notes)) : '') + '</div>'
-            + '<div class="key-meta"><span>\ud83d\udd11 ' + st.loans.length + ' key loan(s)</span>' + (lastLoan ? ('<span>\ud83d\udcc5 Last activity: ' + escapeHtml(lastLoan.loanDate||'') + '</span>') : '') + '</div>'
-            + '</div><div class="row-actions" style="align-self:flex-start;">' + actions + '</div></div></div>';
-    }).join('');
-}
+// (displaySites now lives in the v2.16.0 sites module)
 
 function generateReport(type) {
     const output = document.getElementById('reportOutput');
@@ -4998,6 +5005,7 @@ function confirmTechAssignment(keyId) {
 function showAddKeyModal() {
     populateKeyCabinetSelect();
     syncKeyCabinetSelect();
+    renderKeySiteFields(null);
     document.getElementById('addKeyModal').classList.add('show');
 }
 
@@ -5230,12 +5238,16 @@ function addKey() {
         return;
     }
 
+    const sf = readSiteFields('keySite');
+    const commitSite = () => { if (sf.addToList) { const ns = addManagedSiteFrom(sf); sf.siteId = ns.id; sf.siteName = ns.name; sf.siteNumber = ns.number; sf.addToList = false; } };   // only once the key is really saved
+
     const keys = getKeys();
     
     if (editId) {
         // Update existing key
         const keyIndex = keys.findIndex(k => k.id === editId);
         if (keyIndex !== -1) {
+            commitSite();
             keys[keyIndex] = {
                 ...keys[keyIndex],
                 description: description,
@@ -5244,7 +5256,10 @@ function addKey() {
                 keyNumber: keyNumber || 'Unspecified',
                 keySN: keySN || 'Unspecified',
                 assignedTechnician: assignedTechnician || 'Unassigned',
-                assignedDate: assignedDate || null
+                assignedDate: assignedDate || null,
+                siteId: sf.siteId,
+                siteName: sf.siteName,
+                siteNumber: sf.siteNumber
             };
             showAlert('Key updated successfully', 'success');
         }
@@ -5260,6 +5275,7 @@ function addKey() {
             return;
         }
         
+        commitSite();
         appData.keys.push({
             id: keyId,
             description: description,
@@ -5269,6 +5285,9 @@ function addKey() {
             keySN: keySN || 'Unspecified',
             assignedTechnician: assignedTechnician || 'Unassigned',
             assignedDate: assignedDate || null,
+            siteId: sf.siteId,
+            siteName: sf.siteName,
+            siteNumber: sf.siteNumber,
             available: true
         });
         showAlert('Key added successfully', 'success');
@@ -5317,6 +5336,7 @@ function editKey(keyId) {
     document.getElementById('assignedDate').value = key.assignedDate || '';
     populateKeyCabinetSelect();
     syncKeyCabinetSelect();
+    renderKeySiteFields(key);
     
     // Update button text
     document.getElementById('saveKeyBtn').textContent = 'Update Key';
@@ -5495,7 +5515,8 @@ function performSearch(query) {
     const filteredKeys = keys.filter(key => 
         key.id.toLowerCase().includes(lowerQuery) ||
         key.description.toLowerCase().includes(lowerQuery) ||
-        key.location.toLowerCase().includes(lowerQuery)
+        key.location.toLowerCase().includes(lowerQuery) ||
+        siteLabel(key).toLowerCase().includes(lowerQuery)
     );
 
     const filteredLoans = loans.filter(loan =>
@@ -6518,7 +6539,7 @@ function clearStorage() {
             kmDb.del('handles', 'autosave').catch(function(){});
             localStorage.clear();
             appData = {
-                version: '2.15.0',
+                version: '2.16.0',
                 metadata: {
                     lastModified: null,
                     lastBackup: null,
@@ -6632,8 +6653,10 @@ function renderKeysTable(){
     const searchEl = document.getElementById('keySearch');
     const search = (searchEl ? searchEl.value : '').toLowerCase();
     const all = getKeys();
+    const sx = _siteIndex(), siteLbl = {};
+    all.forEach(k => { siteLbl[k.id] = siteLabel(k, sx); });
     let rows = all.filter(k => {
-        const hay = [k.id,k.description,k.location,k.locationNumber,k.keyNumber,k.keySN,k.assignedTechnician].map(x=>String(x||'').toLowerCase()).join(' ');
+        const hay = [k.id,k.description,siteLbl[k.id],k.location,k.locationNumber,k.keyNumber,k.keySN,k.assignedTechnician].map(x=>String(x||'').toLowerCase()).join(' ');
         if(search && hay.indexOf(search) === -1) return false;
         if(keyFilters.status === 'available' && !k.available) return false;
         if(keyFilters.status === 'onloan' && k.available) return false;
@@ -6643,7 +6666,7 @@ function renderKeysTable(){
         if(keyFilters.technician !== 'all' && keyFilters.technician !== '__un' && k.assignedTechnician !== keyFilters.technician) return false;
         return true;
     });
-    const sortVal = (k) => ({ id:k.id, description:k.description, location:(k.location||'')+' '+(k.locationNumber||''), sn:(k.keyNumber||'')+' '+(k.keySN||''), tech:k.assignedTechnician||'', status:(k.available?'1':'0') })[keySort.col] || '';
+    const sortVal = (k) => ({ id:k.id, description:k.description, site:siteLbl[k.id], location:(k.location||'')+' '+(k.locationNumber||''), sn:(k.keyNumber||'')+' '+(k.keySN||''), tech:k.assignedTechnician||'', status:(k.available?'1':'0') })[keySort.col] || '';
     rows.sort((a,b) => String(sortVal(a)).localeCompare(String(sortVal(b)), undefined, {numeric:true}) * keySort.dir);
 
     const cabinets = (appData.cabinets||[]).map(c=>c.name);
@@ -6659,12 +6682,12 @@ function renderKeysTable(){
         + '<select class="filter-select" data-filter="key:technician"><option value="all">All technicians</option>'
         + opt('__un','Unassigned',keyFilters.technician==='__un') + techs.map(t=>opt(t,t,keyFilters.technician===t)).join('') + '</select>'
         + '</div><span class="result-count">'+rows.length+' of '+all.length+' keys</span></div>'
-        + '<div class="table-scroll"><table class="data-table"><thead><tr>'
-        + th('id','Key ID') + th('description','Description') + th('location','Location / Hook') + th('sn','Serial / No.') + th('tech','Assigned to') + th('status','Status')
+        + '<div class="table-scroll"><table class="data-table keys-table"><thead><tr>'
+        + th('id','Key ID') + th('description','Description') + th('site','Site') + th('location','Location / Hook') + th('sn','Serial / No.') + th('tech','Assigned to') + th('status','Status')
         + '<th class="no-sort">Actions</th></tr></thead><tbody>';
 
     if(rows.length === 0){
-        html += '<tr><td colspan="7" class="table-empty">No keys match these filters.</td></tr>';
+        html += '<tr><td colspan="8" class="table-empty">No keys match these filters.</td></tr>';
     } else {
         rows.forEach(k => {
             const id = escapeAttr(k.id);
@@ -6682,7 +6705,7 @@ function renderKeysTable(){
             } else {
                 actions = '<button class="btn btn-sm btn-secondary" data-action="key:edit" data-id="'+id+'">Edit</button>';
             }
-            html += '<tr><td class="cell-mono">'+escapeHtml(k.id)+'</td><td>'+escapeHtml(k.description||'')+'</td><td>'+loc+'</td><td>'+sn+'</td><td>'+tech+'</td>'
+            html += '<tr><td class="cell-mono">'+escapeHtml(k.id)+'</td><td>'+escapeHtml(k.description||'')+'</td><td>'+siteCellHtml(k, sx)+'</td><td>'+loc+'</td><td>'+sn+'</td><td>'+tech+'</td>'
                 + '<td><span class="badge '+(k.available?'badge-success':'badge-warning')+'">'+(k.available?'Available':'On Loan')+'</span></td>'
                 + '<td><div class="row-actions">'+actions+'</div></td></tr>';
         });
@@ -6956,6 +6979,17 @@ function setLoanKey(keyId){
     if(hidden){ hidden.value = key ? key.id : ''; hidden.classList.remove('invalid'); }
     if(search && key){ search.value = key.id + ' \u2014 ' + (key.description||''); }
     if(hint){ if(key){ hint.className = 'combo-hint ok'; hint.textContent = 'Selected ' + key.id + (key.location ? (' \u00b7 ' + key.location) : ''); } else { hint.className = 'combo-hint'; hint.textContent = ''; } }
+    // a key that belongs to a site fills in the loan's site (only when you have not already typed one)
+    if(key){
+        const ks = siteOf(key);
+        const sn = document.getElementById('siteName'), sno = document.getElementById('siteNumber');
+        if((ks.name || ks.number) && sn && sno && !String(sn.value || '').trim() && !String(sno.value || '').trim()){
+            sn.value = ks.name; sno.value = ks.number;
+            if(sn.classList) sn.classList.remove('invalid'); if(sno.classList) sno.classList.remove('invalid');
+            const sh = document.getElementById('siteHint');
+            if(sh){ sh.className = 'combo-hint ok'; sh.textContent = 'Site filled in from the key \u2014 you can edit any field.'; }
+        }
+    }
 }
 function keyComboInput(val){
     const hidden = document.getElementById('loanKeyId');
@@ -7053,14 +7087,18 @@ function renderCabinetPanel(cabinet, index){
     const stale = isAuditStale(cabinet.lastAudit);
     const auditTxt = cabinet.lastAudit || 'Never';
     const id = cabinet.id;
+    const so = siteOf(cabinet);
+    const siteSpan = (so.number || so.name) ? ('<span><strong>Site:</strong> ' + escapeHtml([so.number, so.name].filter(Boolean).join(' \u2014 ')) + '</span>') : '';
+    const addrDiv = so.address ? ('<div class="cabinet-addr">\ud83d\udccd ' + escapeHtml(so.address) + '<a href="' + mapsUrl(so.address) + '" target="_blank" rel="noopener">Open in Maps</a></div>') : '';
     return `
         <div class="tab-panel ${index === 0 ? 'active' : ''}" id="cabinet-${id}-panel">
             <div style="margin-bottom:16px;">
                 <div class="cabinet-info-row">
-                    <span><strong>Location:</strong> ${escapeHtml(cabinet.location||'')}</span>
+                    ${siteSpan}<span${siteSpan ? ' style="margin-left:20px;"' : ''}><strong>Location:</strong> ${escapeHtml(cabinet.location||'\u2014')}</span>
                     <span style="margin-left:20px;"><strong>Capacity:</strong> ${used}/${maxSlots}</span>
                     <span style="margin-left:20px;"><strong>Last Audit:</strong> <span class="${stale ? 'audit-stale' : ''}">${escapeHtml(auditTxt)}${stale ? ' (due)' : ''}</span></span>
                 </div>
+                ${addrDiv}
                 <div class="capacity-bar" title="${used} of ${maxSlots} slots used"><div class="capacity-fill ${barClass}" style="width:${pct}%"></div></div>
             </div>
             <div class="cabinet-toolbar">
@@ -7520,7 +7558,7 @@ function generateAuditPDF(audit){
         + '<div class="hd"><div><div class="t1">BAI COMMUNICATIONS</div><div class="t2">Site Integrity Unit</div></div><div class="rep">KEY CABINET AUDIT REPORT</div></div>'
         + '<div class="meta">'
         + '<div class="b"><div class="l">Cabinet</div><div class="v">' + escapeHtml(audit.cabinetName||'') + '</div></div>'
-        + '<div class="b"><div class="l">Location</div><div class="v">' + escapeHtml((cab && cab.location) || '\u2014') + '</div></div>'
+        + '<div class="b"><div class="l">Location</div><div class="v">' + escapeHtml((cab && cabinetWhere(cab)) || '\u2014') + '</div></div>'
         + '<div class="b"><div class="l">Audit date</div><div class="v">' + escapeHtml(audit.date||'') + '</div></div>'
         + '<div class="b"><div class="l">Audited by</div><div class="v">' + escapeHtml(audit.auditedBy || '\u2014') + '</div></div>'
         + '</div>'
@@ -7886,24 +7924,35 @@ function saveSite(){
     };
     var list = _sites();
     var editId = idEl ? idEl.value : '';
+    // a site number identifies a site, so two saved sites may not share one
+    if(rec.number){
+        var clash = list.find(function(x){ return x.id !== editId && _siteNorm(x.number) === _siteNorm(rec.number); });
+        if(clash){ showAlert('Site number ' + rec.number + ' is already used by \u201c' + (clash.name || 'another site') + '\u201d', 'error'); var nn = document.getElementById('siteMgNumber'); if(nn) nn.classList.add('invalid'); return; }
+    }
+    var refreshed = 0;
     if(editId){
         var i = list.findIndex(function(x){ return x.id === editId; });
-        if(i !== -1){ rec.id = editId; list[i] = rec; } else { rec.id = 'SITE-' + Date.now(); list.push(rec); }
+        if(i !== -1){
+            var old = list[i], linked = _recordsAtSite(old);
+            list[i] = Object.assign({}, old, rec, { id: editId });
+            refreshed = cascadeSiteChange(linked, list[i]);
+        } else { rec.id = 'SITE-' + Date.now(); list.push(rec); }
     } else { rec.id = 'SITE-' + Date.now(); list.push(rec); }
     markDataChanged();
     var m = document.getElementById('siteModalDyn'); if(m) m.remove();
     displaySites();
-    showAlert('Site saved', 'success');
+    showAlert('Site saved' + (refreshed ? (' \u2014 ' + refreshed + ' cabinet/key record(s) updated') : ''), 'success');
 }
 function deleteSite(id){
     var list = _sites();
     var i = list.findIndex(function(x){ return x.id === id; });
     if(i === -1) return;
     var removed = list[i], at = i;
+    var linked = _recordsAtSite(removed).length;
     list.splice(i, 1);
     markDataChanged();
     displaySites();
-    showUndoToast('Site deleted', function(){ _sites().splice(Math.min(at, _sites().length), 0, removed); markDataChanged(); displaySites(); });
+    showUndoToast('Site deleted' + (linked ? (' (' + linked + ' cabinet/key record(s) keep its name)') : ''), function(){ _sites().splice(Math.min(at, _sites().length), 0, removed); markDataChanged(); displaySites(); });
 }
 function promoteSiteFromLoans(name, number){
     var list = _sites();
@@ -8824,6 +8873,11 @@ function getLoanSiteList(){
         if(!seen[k]){ seen[k] = { name:l.siteName || '', number:l.siteNumber || '', address:'', count:0, managed:false }; out.push(seen[k]); }
         seen[k].count++;
     });
+    // sites typed on keys and cabinets but not saved yet are offered as well
+    [].concat(appData.keys || [], appData.cabinets || []).forEach(function(r){
+        var k = keyOf(r.siteName, r.siteNumber); if(k === 'name:') return;
+        if(!seen[k]){ seen[k] = { name:r.siteName || '', number:r.siteNumber || '', address:'', count:0, managed:false }; out.push(seen[k]); }
+    });
     out.sort(function(a, b){ return ((b.managed ? 1 : 0) - (a.managed ? 1 : 0)) || (b.count - a.count) || String(a.name).localeCompare(String(b.name)); });
     return out;
 }
@@ -9392,7 +9446,7 @@ function populateKeyCabinetSelect(){
             var used = keys.filter(function(k){ return k.location === c.name; }).length;
             var cap = parseInt(c.capacity, 10) || 0;
             var full = cap > 0 && used >= cap && c.name !== current;
-            return '<option value="' + escapeAttr(c.name) + '"' + (full ? ' disabled' : '') + '>' + escapeHtml(c.name) + ' (' + used + (cap ? ('/' + cap) : '') + ' keys' + (full ? ', full' : '') + ')</option>';
+            return '<option value="' + escapeAttr(c.name) + '"' + (full ? ' disabled' : '') + '>' + escapeHtml(cabPickLabel(c)) + ' (' + used + (cap ? ('/' + cap) : '') + ' keys' + (full ? ', full' : '') + ')</option>';
         }).join('')
         + '<option value="__other__">Other / not in a cabinet\u2026</option>';
     sel.style.display = '';
@@ -9499,6 +9553,10 @@ function _buildTestData(){
     });
     var customers = custs.map(function(c, i){ return { id:'TEST-CUST-' + (i + 1), name:c.n, email:c.e, phone:c.p, company:c.c, notes:'Test data', isTest:true }; });
     var siteRecs = sites.map(function(s, i){ return { id:'TEST-SITE-' + (i + 1), name:s.n, number:s.no, address:s.a, notes:'Test data', isTest:true }; });
+    // link cabinets and 24 of the keys to the test sites so site numbers show up everywhere (the last 6 keys have no site)
+    var linkSite = function(r, si){ var st = siteRecs[si]; r.siteId = st.id; r.siteName = st.name; r.siteNumber = st.number; };
+    [1, 3, 2].forEach(function(si, ci){ linkSite(cabs[ci], si); });
+    keys.forEach(function(k, i){ if(i < 24) linkSite(k, i % 4); });
     return { keys:keys, technicians:techs, cabinets:cabs, loans:loans, customers:customers, sites:siteRecs };
 }
 function _testCollisions(td){
@@ -9512,7 +9570,7 @@ function _testCollisions(td){
 }
 function _removeTestRecords(){
     var isT = function(r){ return r && r.isTest === true; };
-    var testKeyIds = {}, techNames = {}, cabNames = {}, fixed = 0;
+    var testKeyIds = {}, techNames = {}, cabNames = {}, testSiteIds = {}, fixed = 0;
     (appData.keys || []).forEach(function(k){ if(isT(k)) testKeyIds[k.id] = true; });
     (appData.technicians || []).forEach(function(t){ if(isT(t)) techNames[t.name] = true; });
     (appData.cabinets || []).forEach(function(c){ if(isT(c)) cabNames[c.name] = true; });
@@ -9521,12 +9579,14 @@ function _removeTestRecords(){
     appData.technicians = (appData.technicians || []).filter(function(t){ return !isT(t); });
     appData.cabinets = (appData.cabinets || []).filter(function(c){ return !isT(c); });
     appData.customers = (appData.customers || []).filter(function(c){ return !isT(c); });
+    (appData.sites || []).forEach(function(s){ if(isT(s)) testSiteIds[s.id] = true; });
     appData.sites = (appData.sites || []).filter(function(s){ return !isT(s); });
     // real records that were pointed at test records while you were trying things out are detached, not deleted
     appData.keys.forEach(function(k){
         if(techNames[k.assignedTechnician]){ k.assignedTechnician = 'Unassigned'; k.assignedDate = null; fixed++; }
         if(cabNames[k.location]){ k.location = 'Unspecified'; k.locationNumber = 'Unspecified'; fixed++; }
     });
+    [].concat(appData.keys, appData.cabinets || []).forEach(function(r){ if(r.siteId && testSiteIds[r.siteId]){ r.siteId = ''; r.siteName = ''; r.siteNumber = ''; fixed++; } });
     _saveTagQueue(_loadTagQueue().filter(function(it){ return it.kind === 'custom' || !testKeyIds[it.code]; }));
     return { fixed:fixed };
 }
@@ -9672,6 +9732,333 @@ function initPhoneLayout(){
 window.setViewMode = setViewMode;
 window.cycleViewMode = cycleViewMode;
 
+
+// ===================== v2.16.0: sites and site numbers on cabinets and keys =====================
+function _siteNorm(v){ return String(v == null ? '' : v).trim().toLowerCase(); }
+function _siteIndex(){
+    var idx = { id:{}, num:{}, name:{} };
+    _sites().forEach(function(s){
+        if(s.id) idx.id[s.id] = s;
+        var n = _siteNorm(s.number); if(n && !idx.num[n]) idx.num[n] = s;
+        var nm = _siteNorm(s.name); if(nm && !idx.name[nm]) idx.name[nm] = s;
+    });
+    return idx;
+}
+// the saved site a key or cabinet points at: by link, else by site number, else (no number given) by exact name
+function findManagedSite(rec, idx){
+    if(!rec) return null;
+    idx = idx || _siteIndex();
+    if(rec.siteId && idx.id[rec.siteId]) return idx.id[rec.siteId];
+    var n = _siteNorm(rec.siteNumber);
+    if(n) return idx.num[n] || null;
+    var nm = _siteNorm(rec.siteName);
+    return nm ? (idx.name[nm] || null) : null;
+}
+function siteOf(rec, idx){
+    var m = findManagedSite(rec, idx);
+    if(m) return { id:m.id, number:m.number || '', name:m.name || '', address:m.address || '', managed:true };
+    return { id:'', number:(rec && rec.siteNumber) || '', name:(rec && rec.siteName) || '', address:'', managed:false };
+}
+function siteLabel(rec, idx){ var s = siteOf(rec, idx); return [s.number, s.name].filter(Boolean).join(' \u2014 '); }
+function mapsUrl(q){ return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q); }
+function cabinetWhere(cab, idx){ return [siteLabel(cab, idx), cab.location].filter(Boolean).join(' \u00b7 '); }
+
+function addManagedSiteFrom(f){
+    var ex = findManagedSite({ siteNumber:f.siteNumber, siteName:f.siteName });
+    if(ex) return ex;
+    var rec = { id:'SITE-' + Date.now() + '-' + Math.floor(Math.random() * 1000), name:f.siteName || f.siteNumber, number:f.siteNumber || '', address:'', notes:'' };
+    _sites().push(rec);
+    return rec;
+}
+function _recordsAtSite(site){
+    var idx = _siteIndex();
+    return [].concat(appData.cabinets || [], appData.keys || []).filter(function(r){ return findManagedSite(r, idx) === site; });
+}
+
+/* ---- site fields (name + number with type-ahead) used by the key and cabinet forms ---- */
+function siteLookupItems(q){
+    var ql = String(q || '').toLowerCase().trim();
+    var items = getLoanSiteList().filter(function(s){
+        if(!ql) return true;
+        return [s.number, s.name, s.address].map(function(x){ return String(x || '').toLowerCase(); }).join(' ').indexOf(ql) !== -1;
+    });
+    if(ql){ items = items.map(function(s, i){ return { s:s, i:i, p:(String(s.number || '').toLowerCase().indexOf(ql) === 0 ? 0 : 1) }; }).sort(function(a, b){ return (a.p - b.p) || (a.i - b.i); }).map(function(x){ return x.s; }); }
+    return items.slice(0, 30).map(function(s){
+        return { value:s.number || s.name, main:[s.number, s.name].filter(Boolean).join(' \u2014 ') + (s.managed ? ' \u2605' : ''), sub:s.address || '', record:s };
+    });
+}
+function siteFieldsHtml(p, rec){
+    var s = rec ? siteOf(rec) : { id:'', number:'', name:'' };
+    var v = function(x){ return escapeAttr(x || ''); };
+    return '<div class="form-row">'
+        + '<div class="form-group"><label class="form-label">Site Name</label><div class="combo"><input type="text" id="' + p + 'Name" class="form-input combo-input" value="' + v(s.name) + '" placeholder="Search or enter a site..." autocomplete="off"><div class="combo-menu" id="' + p + 'Menu" role="listbox"></div></div></div>'
+        + '<div class="form-group"><label class="form-label">Site Number</label><input type="text" id="' + p + 'Number" class="form-input" value="' + v(s.number) + '" placeholder="WFC-001" autocomplete="off"></div>'
+        + '</div><input type="hidden" id="' + p + 'Id" value="' + v(s.id) + '">'
+        + '<div id="' + p + 'Hint" class="combo-hint"></div>'
+        + '<label class="check" id="' + p + 'SaveWrap" style="display:none;align-items:center;gap:8px;font-size:.9em;margin:2px 0 12px;"><input type="checkbox" id="' + p + 'Save" style="width:auto;" onchange="this.setAttribute(\'data-touched\',\'1\')"> Add this site to my site list</label>';
+}
+function readSiteFields(p){
+    var g = function(x){ var e = document.getElementById(p + x); return e ? String(e.value || '').trim() : ''; };
+    var raw = { siteId:g('Id'), siteName:g('Name'), siteNumber:g('Number') };
+    if(!raw.siteName && !raw.siteNumber) return { siteId:'', siteName:'', siteNumber:'', addToList:false };
+    var m = findManagedSite(raw);
+    if(m) return { siteId:m.id, siteName:m.name || '', siteNumber:m.number || '', addToList:false };
+    var wrap = document.getElementById(p + 'SaveWrap'), chk = document.getElementById(p + 'Save');
+    var want = !!(chk && chk.checked && wrap && wrap.style.display !== 'none');
+    return { siteId:'', siteName:raw.siteName, siteNumber:raw.siteNumber, addToList:want };
+}
+function siteFieldsHint(p){
+    var g = function(x){ return document.getElementById(p + x); };
+    var hint = g('Hint'); if(!hint) return;
+    var f = readSiteFields(p);
+    var wrap = g('SaveWrap'), chk = g('Save');
+    if(!f.siteName && !f.siteNumber){ hint.className = 'combo-hint'; hint.textContent = ''; if(wrap) wrap.style.display = 'none'; if(chk) chk.removeAttribute('data-touched'); return; }
+    var m = findManagedSite({ siteId:f.siteId, siteNumber:f.siteNumber, siteName:f.siteName });
+    if(m){ hint.className = 'combo-hint ok'; hint.textContent = 'Saved site' + (m.address ? (' \u00b7 ' + m.address) : ''); if(wrap) wrap.style.display = 'none'; if(chk) chk.removeAttribute('data-touched'); return; }
+    hint.className = 'combo-hint new'; hint.textContent = 'Not in your site list yet.';
+    // ticked while there is a site NUMBER (a real site), unticked for a bare name - until you click the box yourself
+    if(wrap){ wrap.style.display = 'flex'; if(chk && !chk.getAttribute('data-touched')) chk.checked = !!f.siteNumber; }
+}
+function fillSiteFields(p, s){
+    var g = function(x){ return document.getElementById(p + x); };
+    if(g('Name')) g('Name').value = s.name || '';
+    if(g('Number')) g('Number').value = s.number || '';
+    var m = s.managed ? findManagedSite({ siteNumber:s.number, siteName:s.name }) : null;
+    if(g('Id')) g('Id').value = m ? m.id : '';
+    siteFieldsHint(p);
+}
+function siteNameTyped(p){ var i = document.getElementById(p + 'Id'); if(i) i.value = ''; siteFieldsHint(p); }
+function siteNumberTyped(p){
+    var g = function(x){ return document.getElementById(p + x); };
+    if(!g('Number')) return;
+    var n = _siteNorm(g('Number').value), m = n ? _siteIndex().num[n] : null;
+    if(g('Id')) g('Id').value = m ? m.id : '';
+    if(m && g('Name') && !g('Name').value.trim()) g('Name').value = m.name || '';
+    siteFieldsHint(p);
+}
+function bindSiteFields(p){
+    var name = document.getElementById(p + 'Name'), menu = document.getElementById(p + 'Menu'), num = document.getElementById(p + 'Number');
+    if(name && menu){ makeCombobox({ input:name, menu:menu, getItems:siteLookupItems, onSelect:function(it){ fillSiteFields(p, it.record); }, onInput:function(){ siteNameTyped(p); }, emptyText:'Type to add a new site' }); }
+    if(num){ num.addEventListener('input', function(){ siteNumberTyped(p); }); }
+    siteFieldsHint(p);
+}
+function renderKeySiteFields(rec){
+    var c = document.getElementById('keySiteFields'); if(!c) return;
+    c.innerHTML = siteFieldsHtml('keySite', rec || null);
+    bindSiteFields('keySite');
+}
+
+/* ---- keep keys and cabinets in step when a saved site is edited ---- */
+function cascadeSiteChange(linked, site){
+    linked.forEach(function(r){ r.siteId = site.id; r.siteName = site.name || ''; r.siteNumber = site.number || ''; });
+    return linked.length;
+}
+
+/* ---- cabinet find box (only shown once there are several cabinets) ---- */
+function onCabinetFind(q){
+    var ql = String(q || '').toLowerCase().trim();
+    var btns = document.querySelectorAll('.tabs-header .tab-button[data-tab^="cabinet-"]');
+    var firstVisible = null, activeHidden = false;
+    for(var i = 0; i < btns.length; i++){
+        var hay = String(btns[i].getAttribute('data-hay') || '').toLowerCase();
+        var show = !ql || hay.indexOf(ql) !== -1;
+        btns[i].style.display = show ? '' : 'none';
+        if(show && !firstVisible) firstVisible = btns[i];
+        if(!show && btns[i].classList.contains('active')) activeHidden = true;
+    }
+    if(activeHidden && firstVisible && firstVisible.click) firstVisible.click();
+}
+
+/* ---- Sites page: search, counts, bulk import ---- */
+function _siteSortKey(r){ return r.number ? ('0' + r.number) : ('1' + r.name); }
+function loadSitesContent(content) {
+    content.innerHTML = ''
+        + '<div class="card"><div class="card-header"><div class="card-title">Site Locations</div>'
+        + '<div class="row-actions"><button class="btn btn-sm btn-secondary" onclick="showSiteImport()">Import sites</button><button class="btn btn-sm btn-primary" onclick="showSiteModal()"><span>+</span> Add Site</button></div>'
+        + '</div><div class="card-body">'
+        + '<div class="toolbar"><input type="text" id="siteSearch" class="form-input search-input" placeholder="Search site number, name or address..." autocomplete="off" oninput="window.__sitesShowAll = false; displaySites()" style="max-width:420px;"><span class="result-count" id="siteCount"></span></div>'
+        + '<div id="sitesList"></div></div></div>';
+    displaySites();
+}
+function displaySites() {
+    var container = document.getElementById('sitesList');
+    if (!container) return;
+    var q = _siteNorm((document.getElementById('siteSearch') || {}).value);
+    var idx = _siteIndex(), rows = [], byKey = {}, byId = {};
+    var keyOf = function(name, number){ return _siteNorm(number) || ('name:' + _siteNorm(name)); };
+    _sites().forEach(function(st){
+        var r = { managed:true, id:st.id, name:st.name || '', number:st.number || '', address:st.address || '', notes:st.notes || '', loans:[], keys:0, cabinets:0 };
+        rows.push(r); byId[st.id] = r; var k = keyOf(st.name, st.number); if(k !== 'name:' && !byKey[k]) byKey[k] = r;
+    });
+    var rowFor = function(name, number){
+        var k = keyOf(name, number); if(k === 'name:' || k === '') return null;
+        if(!byKey[k]){ byKey[k] = { managed:false, name:name || '', number:number || '', address:'', notes:'', loans:[], keys:0, cabinets:0 }; rows.push(byKey[k]); }
+        return byKey[k];
+    };
+    getLoans().forEach(function(l){ var r = rowFor(l.siteName, l.siteNumber); if(r) r.loans.push(l); });
+    (appData.keys || []).forEach(function(k){ var m = findManagedSite(k, idx); var r = m ? byId[m.id] : rowFor(k.siteName, k.siteNumber); if(r) r.keys++; });
+    (appData.cabinets || []).forEach(function(c){ var m = findManagedSite(c, idx); var r = m ? byId[m.id] : rowFor(c.siteName, c.siteNumber); if(r) r.cabinets++; });
+    var total = rows.length;
+    if (total === 0) {
+        container.innerHTML = '<div class="empty-state"><div class="empty-icon">\ud83c\udfe2</div><div class="empty-text">No sites recorded</div><div style="margin-top:12px;"><button class="btn btn-primary" onclick="showSiteModal()">+ Add Site</button> <button class="btn btn-secondary" onclick="showSiteImport()">Import sites</button></div></div>';
+        var c0 = document.getElementById('siteCount'); if(c0) c0.textContent = '';
+        return;
+    }
+    if(q){ rows = rows.filter(function(r){ return [r.name, r.number, r.address].join(' ').toLowerCase().indexOf(q) !== -1; }); }
+    rows.sort(function(a, b){ return ((b.managed ? 1 : 0) - (a.managed ? 1 : 0)) || String(_siteSortKey(a)).localeCompare(String(_siteSortKey(b)), undefined, { numeric:true }); });
+    var cnt = document.getElementById('siteCount'); if(cnt) cnt.textContent = (q ? (rows.length + ' of ' + total) : total) + ' site' + (total === 1 ? '' : 's');
+    var limit = window.__sitesShowAll ? rows.length : 150, shown = rows.slice(0, limit);
+    var html = shown.map(function(st){
+        var lastLoan = st.loans.length ? st.loans[st.loans.length - 1] : null;
+        var badge = st.managed ? '<span class="badge badge-info">Managed</span>' : '<span class="badge" style="background:var(--bg-secondary);color:var(--text-secondary);">' + (st.loans.length ? 'From loans' : 'From keys / cabinets') + '</span>';
+        var actions = st.managed
+            ? '<button class="btn btn-sm btn-secondary" onclick="showSiteModal(\'' + escapeAttr(st.id) + '\')">Edit</button> <button class="btn btn-sm btn-danger" onclick="deleteSite(\'' + escapeAttr(st.id) + '\')">Delete</button>'
+            : '<button class="btn btn-sm btn-primary" onclick="promoteSiteFromLoans(\'' + jsAttr(st.name) + '\',\'' + jsAttr(st.number) + '\')">Save as managed</button>';
+        return '<div class="key-item"><div class="key-header"><div style="flex:1;">'
+            + '<div class="key-id">' + escapeHtml(st.name || '\u2014') + ' ' + badge + '</div>'
+            + '<div class="key-details"><strong>Site Number:</strong> ' + escapeHtml(st.number || '\u2014') + (st.address ? ('<br><strong>Address:</strong> ' + escapeHtml(st.address) + ' <a href="' + mapsUrl(st.address) + '" target="_blank" rel="noopener">\ud83d\udccd Map</a>') : '') + (st.notes ? ('<br><strong>Notes:</strong> ' + escapeHtml(st.notes)) : '') + '</div>'
+            + '<div class="key-meta"><span>\ud83d\uddc4\ufe0f ' + st.cabinets + ' cabinet' + (st.cabinets === 1 ? '' : 's') + '</span><span>\ud83d\udd11 ' + st.keys + ' key' + (st.keys === 1 ? '' : 's') + '</span><span>\ud83d\udccb ' + st.loans.length + ' key loan(s)</span>' + (lastLoan ? ('<span>\ud83d\udcc5 Last activity: ' + escapeHtml(lastLoan.loanDate || '') + '</span>') : '') + '</div>'
+            + '</div><div class="row-actions" style="align-self:flex-start;">' + actions + '</div></div></div>';
+    }).join('');
+    if(rows.length === 0) html = '<div class="empty-state"><div class="empty-text">No sites match \u201c' + escapeHtml((document.getElementById('siteSearch') || {}).value || '') + '\u201d</div></div>';
+    if(rows.length > shown.length) html += '<div style="text-align:center;margin:14px 0;color:var(--text-secondary);font-size:.9em;">Showing ' + shown.length + ' of ' + rows.length + ' \u2014 <button class="btn btn-sm btn-secondary" onclick="window.__sitesShowAll = true; displaySites()">Show all ' + rows.length + '</button></div>';
+    container.innerHTML = html;
+}
+
+/* ---- bulk import: paste a list (Excel columns, commas, |) or choose a CSV ---- */
+function _splitDelimited(line, d){
+    var out = [], cur = '', q = false;
+    for(var i = 0; i < line.length; i++){
+        var c = line.charAt(i);
+        if(q){ if(c === '"'){ if(line.charAt(i + 1) === '"'){ cur += '"'; i++; } else q = false; } else cur += c; }
+        else if(c === '"' && cur.trim() === ''){ cur = ''; q = true; }      // an opening quote may follow a space after the comma
+        else if(c === d){ out.push(cur); cur = ''; }
+        else cur += c;
+    }
+    out.push(cur);
+    return out.map(function(x){ return x.trim(); });
+}
+function parseSiteLines(text){
+    var lines = String(text || '').replace(/^\ufeff/, '').split(/\r?\n/).filter(function(l){ return l.trim(); });      // Excel's CSV starts with an invisible BOM
+    var out = { rows:[], bad:[], header:false };
+    if(!lines.length) return out;
+    var delimOf = function(l){ return l.indexOf('\t') !== -1 ? '\t' : (l.indexOf('|') !== -1 ? '|' : ((l.indexOf(';') !== -1 && l.indexOf(',') === -1) ? ';' : ',')); };      // decided line by line, so mixed pastes still read correctly
+    var map = { number:0, name:1, address:2, notes:3 }, hm = {};
+    _splitDelimited(lines[0], delimOf(lines[0])).forEach(function(h, i){
+        h = h.toLowerCase();
+        if(/^(site\s*)?(number|no\.?|#|id|code)$/.test(h)) hm.number = i;
+        else if(/^(site\s*)?name$|^site$/.test(h)) hm.name = i;
+        else if(/^(address|location|street)$/.test(h)) hm.address = i;
+        else if(/^notes?$/.test(h)) hm.notes = i;
+    });
+    var start = 0;
+    if(hm.number !== undefined || hm.name !== undefined){ map = hm; out.header = true; start = 1; }
+    for(var i = start; i < lines.length; i++){
+        var cells = _splitDelimited(lines[i], delimOf(lines[i]));
+        var pick = function(k){ return map[k] === undefined ? '' : (cells[map[k]] || ''); };
+        var r = { line:i + 1, number:pick('number'), name:pick('name'), address:pick('address'), notes:pick('notes') };
+        if(!out.header && cells.length === 1){
+            if(/^[A-Za-z]{0,6}[-_]?\d[\w-]*$/.test(cells[0])){ r.number = cells[0]; r.name = ''; } else { r.name = cells[0]; r.number = ''; }
+        }
+        if(!out.header && cells.length > 3){ r.address = cells.slice(2).join(', '); r.notes = ''; }      // no header: an address that contains commas is still one address
+        r.number = r.number.slice(0, 40); r.name = r.name.slice(0, 120); r.address = r.address.slice(0, 200); r.notes = r.notes.slice(0, 300);
+        if(!r.name){ out.bad.push({ line:r.line, text:lines[i].slice(0, 60), why:'no site name' }); continue; }
+        out.rows.push(r);
+    }
+    return out;
+}
+function planSiteImport(rows, updateExisting){
+    var plan = { add:[], update:[], same:[], skipped:[], dup:[] }, seen = {}, idx = _siteIndex();
+    rows.forEach(function(r){
+        var key = _siteNorm(r.number) || ('name:' + _siteNorm(r.name));
+        if(seen[key]){ plan.dup.push(r); return; }
+        seen[key] = true;
+        var ex = r.number ? (idx.num[_siteNorm(r.number)] || null) : (idx.name[_siteNorm(r.name)] || null);
+        if(!ex){ plan.add.push(r); return; }
+        var changed = (r.name && r.name !== ex.name) || (r.address && r.address !== (ex.address || '')) || (r.notes && r.notes !== (ex.notes || ''));
+        if(!changed) plan.same.push(r); else if(updateExisting){ r.existing = ex; plan.update.push(r); } else plan.skipped.push(r);
+    });
+    return plan;
+}
+function showSiteImport(){
+    var ex = document.getElementById('siteImportModal'); if(ex) ex.remove();
+    var modal = document.createElement('div');
+    modal.className = 'modal show'; modal.id = 'siteImportModal';
+    modal.innerHTML =
+        '<div class="modal-content" style="max-width:640px;">'
+        + '<div class="modal-header"><h3 class="modal-title">Import sites</h3><button class="modal-close" onclick="closeSiteImport()">\u00d7</button></div>'
+        + '<div class="modal-body">'
+        + '<p style="color:var(--text-secondary);font-size:.9em;line-height:1.5;margin-bottom:10px;">Paste a list of sites, one per line: <strong>site number, site name, address</strong>. Copying columns straight from Excel works (tab separated), and so do commas or |. A header row is recognised, and its column order is used.</p>'
+        + '<textarea id="siteImportText" class="form-textarea" rows="8" placeholder="WFC-001, Mount Example Tower, 1 Example Rd Sydney&#10;WFC-002, Sample Hill Exchange" oninput="previewSiteImport()" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em;"></textarea>'
+        + '<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:8px 0;">'
+        + '<label class="btn btn-sm btn-secondary" style="cursor:pointer;margin:0;">Choose a CSV / text file<input type="file" id="siteImportFile" accept=".csv,.tsv,.txt,text/csv,text/plain" onchange="readSiteImportFile(this)" style="display:none;"></label>'
+        + '<label class="check" style="display:flex;align-items:center;gap:8px;font-size:.9em;"><input type="checkbox" id="siteImportUpdate" checked onchange="previewSiteImport()" style="width:auto;"> Update sites that already exist (same site number)</label></div>'
+        + '<div id="siteImportPreview" style="font-size:.9em;line-height:1.6;margin-top:6px;"></div>'
+        + '</div>'
+        + '<div class="modal-footer"><button class="btn btn-secondary" onclick="closeSiteImport()">Cancel</button><button class="btn btn-primary" id="siteImportBtn" onclick="applySiteImport()" disabled>Import</button></div>'
+        + '</div>';
+    document.body.appendChild(modal);
+    var t = document.getElementById('siteImportText'); if(t && t.focus) t.focus();
+}
+function closeSiteImport(){ var m = document.getElementById('siteImportModal'); if(m) m.remove(); }
+function readSiteImportFile(input){
+    var f = input && input.files && input.files[0]; if(!f) return;
+    if(/\.xlsx?$/i.test(f.name)){ showAlert('That is an Excel file - copy the cells in Excel and paste them into the box instead', 'info'); return; }
+    var fr = new FileReader();
+    fr.onload = function(){ var t = document.getElementById('siteImportText'); if(t){ t.value = String(fr.result || ''); previewSiteImport(); } };
+    fr.readAsText(f);
+}
+function previewSiteImport(){
+    var el = document.getElementById('siteImportPreview'), btn = document.getElementById('siteImportBtn');
+    var text = (document.getElementById('siteImportText') || {}).value || '';
+    var upd = !!((document.getElementById('siteImportUpdate') || {}).checked);
+    if(!el) return;
+    if(!text.trim()){ el.innerHTML = ''; if(btn){ btn.disabled = true; btn.textContent = 'Import'; } return; }
+    var parsed = parseSiteLines(text), plan = planSiteImport(parsed.rows, upd);
+    var li = function(n, label, color){ return n ? ('<div' + (color ? ' style="color:' + color + ';"' : '') + '><strong>' + n + '</strong> ' + label + '</div>') : ''; };
+    var sample = plan.add.slice(0, 3).map(function(r){ return escapeHtml([r.number, r.name].filter(Boolean).join(' \u2014 ')); }).join('; ');
+    el.innerHTML = li(plan.add.length, 'new site' + (plan.add.length === 1 ? '' : 's') + ' will be added' + (sample ? (' <span style="color:var(--text-secondary);">(' + sample + (plan.add.length > 3 ? '\u2026' : '') + ')</span>') : ''), 'var(--success)')
+        + li(plan.update.length, 'existing site' + (plan.update.length === 1 ? '' : 's') + ' will be updated')
+        + li(plan.skipped.length, 'exist already with different details \u2014 tick \u201cUpdate\u201d to change them', 'var(--warning)')
+        + li(plan.same.length, 'already match \u2014 nothing to do', 'var(--text-secondary)')
+        + li(plan.dup.length, 'repeated in your list \u2014 ignored', 'var(--text-secondary)')
+        + li(parsed.bad.length, 'line' + (parsed.bad.length === 1 ? '' : 's') + ' skipped (' + parsed.bad.slice(0, 3).map(function(b){ return 'line ' + b.line + ': ' + b.why; }).join(', ') + (parsed.bad.length > 3 ? '\u2026' : '') + ')', 'var(--danger)')
+        + (parsed.header ? '<div style="color:var(--text-secondary);">Header row recognised.</div>' : '');
+    var n = plan.add.length + plan.update.length;
+    if(btn){ btn.disabled = n === 0; btn.textContent = n ? ('Import ' + n + ' site' + (n === 1 ? '' : 's')) : 'Import'; }
+}
+function applySiteImport(){
+    var text = (document.getElementById('siteImportText') || {}).value || '';
+    var upd = !!((document.getElementById('siteImportUpdate') || {}).checked);
+    var plan = planSiteImport(parseSiteLines(text).rows, upd);
+    if(plan.add.length + plan.update.length === 0) return;
+    takeSafetySnapshot('before Import sites').then(function(){
+        var list = _sites(), stamp = Date.now(), n = 0, linkedN = 0;
+        plan.add.forEach(function(r, i){ list.push({ id:'SITE-' + stamp.toString(36) + '-' + (i + 1), name:r.name, number:r.number, address:r.address, notes:r.notes }); n++; });
+        plan.update.forEach(function(r){
+            var st = r.existing, linked = _recordsAtSite(st);
+            if(r.name) st.name = r.name; if(r.address) st.address = r.address; if(r.notes) st.notes = r.notes;
+            linkedN += cascadeSiteChange(linked, st);
+        });
+        markDataChanged();
+        closeSiteImport();
+        displaySites();
+        showAlert('Sites imported: ' + plan.add.length + ' added' + (plan.update.length ? (', ' + plan.update.length + ' updated') : '') + (linkedN ? (' (' + linkedN + ' cabinet/key record(s) refreshed)') : ''), 'success');
+    });
+}
+window.showSiteImport = showSiteImport;
+window.applySiteImport = applySiteImport;
+
+
+function siteCellHtml(rec, idx){
+    var s = siteOf(rec, idx);
+    if(!s.number && !s.name) return '<span style="color:var(--text-secondary)">\u2014</span>';
+    var full = [s.number, s.name].filter(Boolean).join(' \u2014 ');
+    // desktop: just the number (compact column; the name is in the tooltip). Phone cards have room, so they also show the name.
+    if(s.number) return '<span class="cell-mono site-num" title="' + escapeAttr(full) + '">' + escapeHtml(s.number) + '</span>' + (s.name ? ('<span class="site-name"> ' + escapeHtml(s.name) + '</span>') : '');
+    return '<span class="site-only" title="' + escapeAttr(full) + '">' + escapeHtml(s.name) + '</span>';
+}
+function cabPickLabel(c){ var n = siteOf(c).number; return (n ? (n + ' \u00b7 ') : '') + c.name; }
 
 // Make functions globally accessible
 // Complete list of window assignments
