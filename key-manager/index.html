@@ -1244,6 +1244,15 @@
         html.phone .data-table .site-only { max-width:none; white-space:normal; }
         /* the Keys table gained a column; slimmer side padding (this table only) keeps its rows as compact as before */
         .keys-table thead th, .keys-table tbody td { padding-left:8px; padding-right:8px; }
+        /* ===== v2.17.0: cloud sync ===== */
+        .cs-box { border:1px solid var(--border); background:var(--bg-secondary, #f3f4f6); border-radius:8px; padding:10px 12px; font-size:0.9em; line-height:1.5; margin-bottom:8px; }
+        .cs-box.cs-ok { background:#ecfdf5; border-color:#a7f3d0; color:#065f46; }
+        .cs-box.cs-warn { background:#fffbeb; border-color:#fcd34d; color:#92400e; }
+        .cs-box.cs-err { background:#fef2f2; border-color:#fecaca; color:#991b1b; }
+        .cs-sub { font-size:0.85em; opacity:0.8; margin-top:2px; }
+        .cs-compare { display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:0.9em; }
+        .cs-compare > div { border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+        html.phone .cs-compare { grid-template-columns:1fr; }
         .data-table .loc-site { display:none; }
         html.phone .data-table .loc-site { display:inline; color:var(--text-secondary); font-size:0.9em; }
     </style>
@@ -1350,6 +1359,7 @@
                 <span class="app-version-pill" title="BAI Key Manager version"><span class="vp-dot"></span>v<span id="appVersionNum"></span></span>
                 <button type="button" class="operator-chip" id="operatorChip" onclick="showOperatorModal()" title="Who is using Key Manager? Your name is stamped on loans, returns, transfers and audits."><span>👤</span> <span id="operatorName">Set operator</span></button>
                 <button type="button" class="operator-chip" id="testDataChip" style="display:none;background:#fef3c7;border-color:#f59e0b;color:#92400e;" onclick="navigateToPage('settings')" title="Test data is loaded. Click to open Settings, where you can remove it."><span>🧪</span> Test data</button>
+                <button type="button" class="operator-chip" id="cloudChip" style="display:none;" onclick="navigateToPage('settings')" title="Cloud sync - click for details">☁️ Cloud</button>
                 </div>
             </div>
             <div class="scan-box" title="Scan a key tag here - or just scan anywhere on the page">
@@ -1962,9 +1972,11 @@
 	   Keys table column, search, key details, auto-fills the loan's site). Sites page: search, cabinet/key/loan counts, duplicate site-number guard,
 	   bulk import (paste from Excel or load a CSV). Editing a saved site refreshes the cabinets and keys that use it. */
 	/* v2.16.1: a key kept in an 'Other' (typed) cabinet can record the site that cabinet is at (name + number); keys in a saved cabinet show that cabinet's site. */
+	/* v2.17.0: Settings > Cloud sync keeps the data in one file in a SharePoint library (Microsoft Graph, work-account sign-in) so a laptop and an iPhone share it.
+	   Each record is stamped when it changes; a sync merges record by record (newest edit wins, deletions are remembered, key custody history is never lost). */
 	// Enhanced Data Structure with Metadata
 let appData = {
-    version: '2.16.1',
+    version: '2.17.0',
     metadata: {
         lastModified: null,
         lastBackup: null,
@@ -2813,6 +2825,7 @@ document.addEventListener('click', function(e) {
 
 // Enhanced Storage Functions
 function saveAllDataToStorage() {
+    try { cloudNoteChange(); } catch(e){ console.warn('cloud sync', e); }      // notices edits and deletions so they can be shared
     try {
         // Update metadata
         appData.metadata.lastModified = new Date().toISOString();
@@ -4222,6 +4235,8 @@ function loadSettingsContent(content) {
                 </div>
 
                 <!-- General Settings -->
+                ${_cloudSectionHtml()}
+
                 ${_viewModeSectionHtml()}
 
                 <div class="form-section">
@@ -6560,7 +6575,7 @@ function clearStorage() {
             kmDb.del('handles', 'autosave').catch(function(){});
             localStorage.clear();
             appData = {
-                version: '2.16.1',
+                version: '2.17.0',
                 metadata: {
                     lastModified: null,
                     lastBackup: null,
@@ -8693,6 +8708,7 @@ function findKeyById(id){
 
 function initStartupExtras(){
     try { initPhoneLayout(); } catch(e){ console.warn(e); }
+    try { cloudSyncInit(); } catch(e){ console.warn(e); }
     try { migrateInlineBackups(); } catch(e){ console.warn(e); }
     try { restoreAutoSaveHandle(); } catch(e){ console.warn(e); }
     try {
@@ -10115,6 +10131,569 @@ function refreshKeyLocationSite(){
             info.textContent = lbl ? ('\ud83d\udccd This cabinet is at site ' + lbl) : 'This cabinet has no site yet \u2014 set one under Key Cabinet > Edit Cabinet.';
         } else { info.style.display = 'none'; info.textContent = ''; }
     }
+}
+
+// ===================== v2.17.0: cloud sync to a SharePoint library (Microsoft Graph) =====================
+// Records carry updatedAt/updatedBy; each device keeps a fingerprint of every record, so edits and deletions are noticed when data is saved.
+// A sync downloads the cloud file, merges record by record (newest edit wins, deletions are remembered), applies it here, and uploads the result.
+var CLOUD_KEY = 'keyManagerCloud';
+var CLOUD_TABLES = ['keys', 'loans', 'sites', 'technicians', 'cabinets', 'audits', 'customers'];
+var CLOUD_MASS_MIN = 10, CLOUD_MASS_FRAC = 0.5, CLOUD_TOMB_DAYS = 90, CLOUD_MAX_BYTES = 3800000;
+var CLOUD_MSAL_URLS = ['https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js', 'https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js'];
+var __cloud = null, __cloudBusy = false, __cloudAgain = false, __cloudTimer = null, __cloudApp = null, __cloudStatus = 'off', __cloudVersion = 0, __cloudListening = false, __cloudLastKick = 0;
+
+function cloudErr(code, message, extra){ var e = new Error(message); e.code = code; if(extra){ for(var k in extra){ e[k] = extra[k]; } } return e; }
+function cloudSleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+function _cloudDeviceName(){
+    var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    if(/iPhone/.test(ua)) return 'iPhone'; if(/iPad/.test(ua)) return 'iPad'; if(/Android/.test(ua)) return 'Android phone';
+    if(/Windows/.test(ua)) return 'Windows PC'; if(/Macintosh/.test(ua)) return 'Mac'; if(/Linux/.test(ua)) return 'Linux PC';
+    return 'This device';
+}
+function _cloudDefaults(){
+    return { v:1, cfg:{ tenantId:'', clientId:'', siteUrl:'', folder:'KeyManager', fileName:'keymanager-sync.json', library:'', scope:'Sites.ReadWrite.All' },
+             auto:true, enabled:false, awaitingLogin:false, account:'', deviceId:'D' + Math.random().toString(36).slice(2, 8).toUpperCase(), deviceName:_cloudDeviceName(),
+             siteId:'', driveId:'', resolvedFor:'', etag:'', sig:'', lastSyncAt:0, lastError:'', dirty:false, adopted:false, hold:null, tomb:{}, hash:{} };
+}
+function _cloud(){
+    if(__cloud) return __cloud;
+    var d = _cloudDefaults(), s = null;
+    try{ s = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); }catch(e){}
+    if(s && typeof s === 'object'){ for(var k in d){ if(s[k] !== undefined) d[k] = s[k]; } d.cfg = Object.assign(_cloudDefaults().cfg, s.cfg || {}); }
+    if(!d.tomb || typeof d.tomb !== 'object') d.tomb = {};
+    if(!d.hash || typeof d.hash !== 'object') d.hash = {};
+    __cloud = d; return d;
+}
+function _cloudSave(){ try{ localStorage.setItem(CLOUD_KEY, JSON.stringify(__cloud)); }catch(e){} }
+function _cloudCfgSig(){ var c = _cloud().cfg; return c.siteUrl + '|' + c.library; }
+function cloudRedirectUri(){ try{ return location.origin + location.pathname; }catch(e){ return ''; } }
+function _cloudOriginOk(){ try{ return location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1'; }catch(e){ return false; } }
+function cloudScopes(){ var s = String(_cloud().cfg.scope || '').split(/[\s,;]+/).filter(Boolean); return s.length ? s : ['Sites.ReadWrite.All']; }
+
+/* ---- noticing what changed on this device ---- */
+function _cloudCanon(v){
+    if(v === null || typeof v !== 'object') return JSON.stringify(v);
+    if(Array.isArray(v)) return '[' + v.map(_cloudCanon).join(',') + ']';
+    return '{' + Object.keys(v).filter(function(k){ return k !== 'updatedAt' && k !== 'updatedBy' && v[k] !== undefined; }).sort().map(function(k){ return JSON.stringify(k) + ':' + _cloudCanon(v[k]); }).join(',') + '}';
+}
+function _cloudHash(str){
+    var h = 0x811c9dc5;
+    for(var i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0; }
+    return h.toString(36) + ':' + str.length;
+}
+function _cloudRecHash(r){ return _cloudHash(_cloudCanon(r)); }
+// stamps changed records with the time and this device, notes deletions, and returns what it found
+function cloudDiff(){
+    var st = _cloud(), now = Date.now(), dev = st.deviceId, res = { stamped:0, deleted:0, base:0 }, first = !st.adopted;
+    CLOUD_TABLES.forEach(function(t){
+        var arr = Array.isArray(appData[t]) ? appData[t] : [], oldH = st.hash[t] || {}, newH = {}, seen = {};
+        if(!st.tomb[t]) st.tomb[t] = {};
+        arr.forEach(function(r){
+            if(!r || r.id == null) return;
+            var id = String(r.id), h = _cloudRecHash(r); newH[id] = h; seen[id] = 1; res.base++;
+            if(first){ if(!r.updatedAt) r.updatedAt = 1; }          // records from before sync: the oldest possible, so any real edit beats them
+            else if(oldH[id] !== h){ r.updatedAt = now; r.updatedBy = dev; res.stamped++; delete st.tomb[t][id]; }
+        });
+        if(!first){ Object.keys(oldH).forEach(function(id){ if(!seen[id]){ st.tomb[t][id] = { at:now, by:dev }; res.deleted++; } }); }
+        st.hash[t] = newH;
+    });
+    st.adopted = true;
+    return res;
+}
+function cloudNoteChange(){
+    var st = __cloud || _cloud();
+    if(!st.adopted && !st.enabled && !st.awaitingLogin) return;           // sync not set up: no tracking, no cost
+    var r = cloudDiff();
+    if(r.stamped || r.deleted){
+        __cloudVersion++; st.dirty = true;
+        if(r.deleted >= CLOUD_MASS_MIN && r.deleted >= CLOUD_MASS_FRAC * (r.base + r.deleted)) st.hold = { type:'local', n:r.deleted, at:Date.now() };
+        _cloudSave(); cloudRefreshUi(); cloudSyncSoon();
+    }
+}
+
+/* ---- merging two copies ---- */
+function _cloudNewer(a, b){        // is record a newer than record b? exact ties go to b (the cloud copy), so every device settles on the same one
+    var at = a.updatedAt || 0, bt = b.updatedAt || 0;
+    if(at !== bt) return at > bt;
+    return String(a.updatedBy || '') > String(b.updatedBy || '');
+}
+function _cloudMergeHistory(a, b){            // custody history only ever grows, so keep every entry from both copies
+    var out = [], seen = {};
+    (a || []).concat(b || []).forEach(function(h){ var k = _cloudCanon(h); if(!seen[k]){ seen[k] = 1; out.push(h); } });
+    out.sort(function(x, y){ return String((x && x.date) || '').localeCompare(String((y && y.date) || '')); });
+    return out;
+}
+function cloudMergeDocs(local, remote, now){
+    var doc = { tables:{}, tombstones:{} }, stats = { added:0, updated:0, removed:0 };
+    var cutoff = (now || Date.now()) - CLOUD_TOMB_DAYS * 86400000;
+    CLOUD_TABLES.forEach(function(t){
+        var L = {}, R = {}, ids = [], seen = {}, out = [], tombOut = {};
+        var add = function(id){ if(!seen[id]){ seen[id] = 1; ids.push(id); } };
+        ((local.tables && local.tables[t]) || []).forEach(function(r){ if(r && r.id != null){ L[String(r.id)] = r; add(String(r.id)); } });
+        ((remote.tables && remote.tables[t]) || []).forEach(function(r){ if(r && r.id != null){ R[String(r.id)] = r; add(String(r.id)); } });
+        var TL = (local.tombstones && local.tombstones[t]) || {}, TR = (remote.tombstones && remote.tombstones[t]) || {};
+        Object.keys(TL).forEach(add); Object.keys(TR).forEach(add);
+        ids.forEach(function(id){
+            var l = L[id], r = R[id], tl = TL[id], tr = TR[id];
+            var tomb = (tl && tr) ? ((tl.at > tr.at || (tl.at === tr.at && String(tl.by || '') > String(tr.by || ''))) ? tl : tr) : (tl || tr || null);
+            var best = (l && r) ? (_cloudNewer(l, r) ? l : r) : (l || r || null);
+            if(best && tomb && tomb.at > (best.updatedAt || 0)){ if(l) stats.removed++; if(tomb.at >= cutoff) tombOut[id] = tomb; return; }       // deleted after its last edit
+            if(best){
+                var rec = JSON.parse(JSON.stringify(best));
+                if(t === 'keys' && l && r){ var hist = _cloudMergeHistory(l.assignmentHistory, r.assignmentHistory); if(hist.length || best.assignmentHistory) rec.assignmentHistory = hist; }
+                out.push(rec);
+                if(!l) stats.added++; else if(best === r && _cloudCanon(l) !== _cloudCanon(r)) stats.updated++;
+            } else if(tomb && tomb.at >= cutoff){ tombOut[id] = tomb; }
+        });
+        doc.tables[t] = out; doc.tombstones[t] = tombOut;
+    });
+    return { doc:doc, stats:stats };
+}
+function _cloudSig(doc){
+    var parts = [];
+    CLOUD_TABLES.forEach(function(t){
+        parts.push(t + ':' + ((doc.tables && doc.tables[t]) || []).map(function(r){ return String(r.id) + '=' + _cloudRecHash(r); }).sort().join(','));
+        var tb = (doc.tombstones && doc.tombstones[t]) || {};
+        parts.push(t + '~' + Object.keys(tb).sort().map(function(id){ return id + '@' + tb[id].at; }).join(','));
+    });
+    var s = parts.join('|'); return _cloudHash(s);
+}
+function cloudLocalDoc(){
+    var st = _cloud(), tables = {};
+    CLOUD_TABLES.forEach(function(t){ tables[t] = (Array.isArray(appData[t]) ? appData[t] : []).filter(function(r){ return r && r.id != null; }); });
+    return { tables:tables, tombstones:st.tomb };
+}
+function _cloudCounts(doc){
+    var c = { total:0 };
+    CLOUD_TABLES.forEach(function(t){ c[t] = ((doc.tables && doc.tables[t]) || []).length; c.total += c[t]; });
+    return c;
+}
+function _cloudCountsText(c){
+    var bits = [[c.keys, 'key'], [c.loans, 'loan'], [c.technicians, 'technician'], [c.cabinets, 'cabinet'], [c.sites, 'site'], [c.customers, 'customer']].filter(function(x){ return x[0]; }).map(function(x){ return x[0] + ' ' + x[1] + (x[0] === 1 ? '' : 's'); });
+    return bits.length ? bits.join(', ') : 'nothing yet';
+}
+function cloudApplyMerged(doc){
+    var st = _cloud();
+    CLOUD_TABLES.forEach(function(t){ appData[t] = doc.tables[t].slice(); });
+    st.tomb = JSON.parse(JSON.stringify(doc.tombstones));
+    CLOUD_TABLES.forEach(function(t){ var h = {}; appData[t].forEach(function(r){ h[String(r.id)] = _cloudRecHash(r); }); st.hash[t] = h; });      // what is here now is not a local edit
+    st.adopted = true;
+    saveAllDataToStorage();
+}
+function cloudRefreshPages(){
+    try{ updateDisplay(); }catch(e){}
+    try{ if(currentPage !== 'settings' && !(document.querySelector && document.querySelector('.modal.show'))) loadPageContent(currentPage); }catch(e){}
+}
+function cloudSerialize(doc){
+    var st = _cloud();
+    return JSON.stringify({ format:'km-sync', schema:1, savedAt:new Date().toISOString(), savedBy:st.deviceId, savedByName:st.deviceName, app:(window.__buildVersion || appData.version), tables:doc.tables, tombstones:doc.tombstones });
+}
+
+/* ---- Microsoft sign-in ---- */
+function cloudLoadMsal(){
+    return new Promise(function(resolve, reject){
+        if(window.msal && window.msal.PublicClientApplication) return resolve(window.msal);
+        var i = 0;
+        var next = function(){
+            if(i >= CLOUD_MSAL_URLS.length) return reject(cloudErr('msal', 'Could not load the Microsoft sign-in library. This needs an internet connection.'));
+            var s = document.createElement('script'); s.src = CLOUD_MSAL_URLS[i++]; s.async = true;
+            s.onload = function(){ if(window.msal && window.msal.PublicClientApplication) resolve(window.msal); else next(); };
+            s.onerror = function(){ next(); };
+            (document.head || document.body).appendChild(s);
+        };
+        next();
+    });
+}
+async function cloudGetApp(){
+    if(__cloudApp) return __cloudApp;
+    var cfg = _cloud().cfg, m = await cloudLoadMsal();
+    var app = new m.PublicClientApplication({ auth:{ clientId:cfg.clientId, authority:'https://login.microsoftonline.com/' + cfg.tenantId, redirectUri:cloudRedirectUri(), navigateToLoginRequestUrl:false }, cache:{ cacheLocation:'localStorage', storeAuthStateInCookie:false } });
+    if(app.initialize) await app.initialize();
+    __cloudApp = app; return app;
+}
+function cloudMsalMessage(e){
+    var code = String((e && (e.errorCode || e.code)) || ''), msg = String((e && (e.errorMessage || e.message)) || e || '');
+    if(/AADSTS50011|redirect_uri/i.test(msg)) return 'Microsoft does not recognise this page address. In the app registration, add exactly this as a Single-page application redirect URI: ' + cloudRedirectUri();
+    if(/AADSTS65001|consent_required|AADSTS90094|AADSTS650057/i.test(msg + ' ' + code)) return 'The app needs its permission approved by a Microsoft 365 administrator (see the setup guide).';
+    if(/AADSTS700016|AADSTS90002|AADSTS700054|AADSTS900023/i.test(msg)) return 'Microsoft cannot find that Application (client) ID or Directory (tenant) ID. Check both on the app registration page.';
+    if(/AADSTS50020|AADSTS50105|AADSTS500200/i.test(msg)) return 'This account is not allowed to use the app. Sign in with your work account.';
+    return 'Sign-in problem: ' + (msg.split('\n')[0].slice(0, 220) || code);
+}
+async function cloudToken(){
+    var st = _cloud(), app = await cloudGetApp(), accts = app.getAllAccounts() || [];
+    var acct = accts.find(function(a){ return a.username === st.account; }) || accts[0];
+    if(!acct) throw cloudErr('signin', 'Sign in needed');
+    try{ var r = await app.acquireTokenSilent({ scopes:cloudScopes(), account:acct }); return r.accessToken; }
+    catch(e){ throw cloudErr('signin', 'Sign in needed', { cause:e }); }
+}
+async function cloudSignIn(){
+    var st = _cloud();
+    try{ var app = await cloudGetApp(); st.awaitingLogin = !st.enabled; _cloudSave(); await app.loginRedirect({ scopes:cloudScopes() }); }
+    catch(e){ cloudHandleError(e); }
+}
+
+/* ---- talking to SharePoint through Microsoft Graph ---- */
+async function cloudGraph(tok, method, path, opt){
+    opt = opt || {};
+    var url = path.indexOf('http') === 0 ? path : 'https://graph.microsoft.com/v1.0' + path;
+    var headers = Object.assign({ Authorization:'Bearer ' + tok }, opt.headers || {});
+    var tries = 0, res;
+    while(true){
+        try{ res = await fetch(url, { method:method, headers:headers, body:opt.body }); }
+        catch(e){ throw cloudErr('offline', 'Offline'); }
+        if((res.status === 429 || res.status === 503) && tries < 2){ tries++; var ra = parseInt(res.headers && res.headers.get && res.headers.get('Retry-After'), 10); await cloudSleep(Math.min(Math.max((ra || 2) * 1000, 500), 15000)); continue; }
+        break;
+    }
+    if(res.status === 401) throw cloudErr('signin', 'Sign in needed', { status:401 });
+    if(opt.ok404 && res.status === 404) return res;
+    if(!res.ok){ var body = ''; try{ body = await res.text(); }catch(_){} throw cloudErr('http', 'Microsoft Graph said ' + res.status, { status:res.status, body:body }); }
+    return res;
+}
+function _cloudParseSite(u){ try{ var x = new URL(String(u || '').trim()); if(x.protocol !== 'https:') return null; var p = x.pathname.replace(/\/+$/, ''); return { host:x.hostname, path:p }; }catch(e){ return null; } }
+function _cloudItemPath(){
+    var st = _cloud(), parts = (st.cfg.folder ? st.cfg.folder.split('/') : []).concat([st.cfg.fileName]).filter(Boolean);
+    return '/drives/' + encodeURI(st.driveId) + '/root:/' + parts.map(encodeURIComponent).join('/');
+}
+async function cloudResolve(tok){
+    var st = _cloud(), cfg = st.cfg;
+    if(st.siteId && st.driveId && st.resolvedFor === _cloudCfgSig()) return;
+    var u = _cloudParseSite(cfg.siteUrl);
+    if(!u) throw cloudErr('config', 'The SharePoint site address is not valid. It should look like https://yourcompany.sharepoint.com/sites/YourSite');
+    var sp = (u.path && u.path !== '') ? ('/sites/' + u.host + ':' + encodeURI(u.path)) : ('/sites/' + u.host);
+    var site;
+    try{ site = await (await cloudGraph(tok, 'GET', sp + '?$select=id')).json(); }
+    catch(e){ if(e.status === 404) throw cloudErr('config', 'SharePoint site not found. Check the site address.'); throw e; }
+    var drive;
+    if(cfg.library){
+        var ds = await (await cloudGraph(tok, 'GET', '/sites/' + encodeURI(site.id) + '/drives?$select=id,name,webUrl')).json();
+        var want = cfg.library.toLowerCase();
+        drive = (ds.value || []).find(function(d){ return String(d.name || '').toLowerCase() === want || String(d.webUrl || '').toLowerCase().split('/').pop() === encodeURI(cfg.library).toLowerCase(); });
+        if(!drive) throw cloudErr('config', 'That site has no library called \u201c' + cfg.library + '\u201d. Leave the library box empty to use the main Documents library.');
+    } else {
+        drive = await (await cloudGraph(tok, 'GET', '/sites/' + encodeURI(site.id) + '/drive?$select=id,name,webUrl')).json();
+    }
+    st.siteId = site.id; st.driveId = drive.id; st.resolvedFor = _cloudCfgSig(); _cloudSave();
+}
+async function cloudStat(tok){
+    var res = await cloudGraph(tok, 'GET', _cloudItemPath() + '?$select=id,eTag,size,lastModifiedDateTime', { ok404:true });
+    if(res.status === 404) return { exists:false, etag:'' };
+    var j = await res.json(); return { exists:true, etag:String(j.eTag || ''), size:j.size || 0 };
+}
+async function cloudDownload(tok){
+    var res = await cloudGraph(tok, 'GET', _cloudItemPath() + ':/content'), text = await res.text(), doc;
+    try{ doc = JSON.parse(text); }catch(e){ throw cloudErr('corrupt', 'The cloud file could not be read (it may be damaged). Nothing was changed. In SharePoint, open the file\u2019s version history to restore an earlier copy.'); }
+    if(!doc || doc.format !== 'km-sync' || typeof doc.tables !== 'object') throw cloudErr('notsync', 'That file is not a Key Manager sync file. Choose a different file name so nothing is overwritten.');
+    if((doc.schema || 1) > 1) throw cloudErr('schema', 'The cloud file was written by a newer version of this app. Reload the page to get the latest version.');
+    if(!doc.tombstones) doc.tombstones = {};
+    return doc;
+}
+async function cloudEnsureFolder(tok){
+    var st = _cloud(), parts = (st.cfg.folder || '').split('/').filter(Boolean), acc = [];
+    for(var i = 0; i < parts.length; i++){
+        var parent = acc.length ? ('/drives/' + encodeURI(st.driveId) + '/root:/' + acc.map(encodeURIComponent).join('/') + ':/children') : ('/drives/' + encodeURI(st.driveId) + '/root/children');
+        acc.push(parts[i]);
+        var chk = await cloudGraph(tok, 'GET', '/drives/' + encodeURI(st.driveId) + '/root:/' + acc.map(encodeURIComponent).join('/') + '?$select=id', { ok404:true });
+        if(chk.status === 404){ try{ await cloudGraph(tok, 'POST', parent, { headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ name:parts[i], folder:{}, '@microsoft.graph.conflictBehavior':'fail' }) }); }catch(e){ if(e.status !== 409) throw e; } }
+    }
+}
+async function cloudUpload(tok, body, etag){
+    if(body.length > CLOUD_MAX_BYTES) throw cloudErr('big', 'The data is too large for a simple upload (' + Math.round(body.length / 1048576 * 10) / 10 + ' MB).');
+    var url = _cloudItemPath() + ':/content' + (etag ? '' : '?@microsoft.graph.conflictBehavior=fail');
+    var headers = { 'Content-Type':'application/json' }; if(etag) headers['If-Match'] = etag;
+    var res;
+    try{ res = await cloudGraph(tok, 'PUT', url, { headers:headers, body:body }); }
+    catch(e){ if(e.status === 404 && !etag){ await cloudEnsureFolder(tok); res = await cloudGraph(tok, 'PUT', url, { headers:headers, body:body }); } else throw e; }
+    var j = {}; try{ j = await res.json(); }catch(_){}
+    return { etag:String(j.eTag || '') };
+}
+
+/* ---- one sync ---- */
+async function cloudSync(reason, opts){
+    opts = opts || {};
+    var st = _cloud();
+    if(!st.enabled) return { ok:false, why:'off' };
+    if(!opts.manual && !st.auto && reason !== 'first') return { ok:false, why:'manual-only' };
+    if(st.hold && !opts.allowMass){ cloudSetStatus('paused'); return { ok:false, why:'hold' }; }
+    if(__cloudBusy){ __cloudAgain = true; return { ok:false, why:'busy' }; }
+    __cloudBusy = true; cloudSetStatus('syncing');
+    var v0 = __cloudVersion, result = { ok:true, uploaded:false, applied:null }, done = false;
+    try{
+        for(var attempt = 0; attempt < 4 && !done; attempt++){
+            cloudDiff();
+            var tok = await cloudToken();
+            await cloudResolve(tok);
+            var stat = await cloudStat(tok);
+            var local = cloudLocalDoc(), merged = local, remoteDoc = null, stats = null, needUpload = false;
+            if(!stat.exists){ needUpload = true; }
+            else if(stat.etag !== st.etag || opts.forceDownload || opts.first){
+                remoteDoc = await cloudDownload(tok);
+                var m = cloudMergeDocs(local, remoteDoc, Date.now()); merged = m.doc; stats = m.stats;
+                needUpload = _cloudSig(merged) !== _cloudSig(remoteDoc);
+            } else { needUpload = _cloudSig(local) !== st.sig; }       // the cloud file has not changed since we last looked: only our own edits can differ
+            if(stats){
+                var localTotal = _cloudCounts(local).total;
+                if(!opts.allowMass && stats.removed >= CLOUD_MASS_MIN && stats.removed >= CLOUD_MASS_FRAC * localTotal){
+                    if(!confirm('The cloud copy says ' + stats.removed + ' of the ' + localTotal + ' records on this device were deleted on another device.\n\nRemove them here too?')){
+                        st.hold = { type:'remote', n:stats.removed, at:Date.now() }; _cloudSave(); cloudSetStatus('paused'); return { ok:false, why:'hold' };
+                    }
+                }
+                // apply the merge here whenever it differs from what this device holds (new/updated/removed records, merged history, deletion notes)
+                if(_cloudSig(merged) !== _cloudSig(local) || opts.first){
+                    if(opts.first || stats.removed > 0 || stats.updated > 50){ try{ await takeSafetySnapshot(opts.first ? 'before joining cloud sync' : 'before cloud sync changes'); }catch(e){} }
+                    cloudApplyMerged(merged); result.applied = stats;
+                }
+            }
+            var newEtag = stat.etag;
+            if(needUpload){
+                try{ var up = await cloudUpload(tok, cloudSerialize(merged), stat.exists ? stat.etag : ''); newEtag = up.etag; result.uploaded = true; }
+                catch(e){ if(e && (e.status === 412 || e.status === 409)){ continue; } throw e; }
+            }
+            st.etag = newEtag; st.sig = _cloudSig(merged); st.lastSyncAt = Date.now(); st.lastError = ''; done = true;
+        }
+        if(!done) throw cloudErr('busy', 'The cloud file kept changing while syncing. It will try again shortly.');
+        st.dirty = (__cloudVersion !== v0) || false;
+        cloudSetStatus(st.dirty ? 'dirty' : 'idle');
+        if(result.applied) cloudRefreshPages();
+    } catch(e){ cloudHandleError(e); result = { ok:false, error:e }; }
+    finally { __cloudBusy = false; _cloudSave(); cloudRefreshUi(); if(__cloudAgain){ __cloudAgain = false; cloudSyncSoon(800); } }
+    return result;
+}
+function cloudSyncSoon(ms){
+    var st = _cloud(); if(!st.enabled || !st.auto || st.hold) return;
+    if(__cloudTimer) clearTimeout(__cloudTimer);
+    __cloudTimer = setTimeout(function(){ __cloudTimer = null; cloudSync('changes'); }, ms == null ? 4000 : ms);
+}
+function cloudSyncNow(){ cloudSaveFields(); return cloudSync('manual', { manual:true, forceDownload:true }); }
+function cloudHandleError(e){
+    var st = _cloud(), code = e && e.code, msg;
+    if(code === 'offline' || (code === 'msal' && st.enabled)){ st.lastError = ''; cloudSetStatus('offline'); return; }       // the sign-in library could not load: no connection
+    if(code === 'signin'){ st.lastError = ''; cloudSetStatus('signin'); return; }
+    if(code === 'msal' || code === 'config' || code === 'corrupt' || code === 'notsync' || code === 'schema' || code === 'busy' || code === 'big') msg = e.message;
+    else if(e && e.status === 403) msg = 'Microsoft refused access to that SharePoint site or library. Check the address, that your account can open it, and that an administrator has approved the app\u2019s permission.';
+    else if(e && e.status === 404) msg = 'SharePoint could not find that site, library or folder. Check the details above.';
+    else if(e && (e.status === 429 || e.status >= 500)) msg = 'Microsoft is busy right now. It will try again shortly.';
+    else if(e && (e.errorCode || /AADSTS/.test(String(e.message || '')))) msg = cloudMsalMessage(e);
+    else msg = 'Sync problem: ' + String((e && e.message) || e).slice(0, 200);
+    st.lastError = msg; cloudSetStatus('error');
+}
+
+/* ---- connecting, first sync, restoring ---- */
+function cloudValidate(cfg){
+    var guid = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+    if(!guid.test(cfg.clientId)) return 'The Application (client) ID should look like 12345678-abcd-1234-abcd-1234567890ab';
+    if(!guid.test(cfg.tenantId)) return 'The Directory (tenant) ID should look like 12345678-abcd-1234-abcd-1234567890ab';
+    if(!_cloudParseSite(cfg.siteUrl)) return 'Enter the SharePoint site address, e.g. https://yourcompany.sharepoint.com/sites/YourSite';
+    if(!/^[^\\:*?"<>|]+\.json$/i.test(cfg.fileName)) return 'The file name must end in .json and not contain \\ : * ? " < > |';
+    if(/(^|\/)\.\.(\/|$)|[:*?"<>|]/.test(cfg.folder)) return 'The folder name contains characters SharePoint does not allow';
+    return '';
+}
+function cloudSaveFields(){
+    var st = _cloud(), g = function(id){ var e = document.getElementById(id); return e ? String(e.value || '').trim() : null; };
+    var map = { cloudClientId:'clientId', cloudTenantId:'tenantId', cloudSiteUrl:'siteUrl', cloudFolder:'folder', cloudFileName:'fileName', cloudLibrary:'library', cloudScope:'scope' };
+    Object.keys(map).forEach(function(id){
+        var v = g(id); if(v === null) return; var k = map[id];
+        if(k === 'folder') v = v.replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/^\/+|\/+$/g, '');
+        if(st.cfg[k] !== v){ st.cfg[k] = v; if(k === 'clientId' || k === 'tenantId') __cloudApp = null; }
+    });
+    var a = document.getElementById('cloudAuto'); if(a) st.auto = !!a.checked;
+    _cloudSave();
+}
+async function cloudConnect(){
+    cloudSaveFields();
+    var st = _cloud(), err = cloudValidate(st.cfg);
+    if(err){ showAlert(err, 'error'); return; }
+    if(!_cloudOriginOk()){ showAlert('Cloud sync only works when the app is opened from its web address (https://\u2026), not from a file on this computer. See the setup steps.', 'error'); return; }
+    cloudDiff();                                       // from now on this device keeps track of what you change
+    st.hold = null; st.lastError = ''; _cloudSave();
+    var app;
+    try{ app = await cloudGetApp(); }catch(e){ cloudHandleError(e); return; }
+    var accts = app.getAllAccounts() || [];
+    if(accts.length){ st.account = accts[0].username || ''; _cloudSave(); await cloudFirstSyncFlow(); }
+    else { await cloudSignIn(); }
+}
+async function cloudFirstSyncFlow(){
+    var st = _cloud();
+    try{
+        cloudSetStatus('syncing');
+        var tok = await cloudToken(); await cloudResolve(tok);
+        var stat = await cloudStat(tok), local = _cloudCounts(cloudLocalDoc());
+        if(!stat.exists){
+            if(!confirm('The cloud file does not exist yet. Create it from this device?\n\nThis device has: ' + _cloudCountsText(local) + '.')){ st.enabled = false; cloudSetStatus('off'); return; }
+            st.enabled = true; _cloudSave(); cloudStartTimers(); await cloudSync('first', { first:true, manual:true }); return;
+        }
+        var remote = await cloudDownload(tok), rc = _cloudCounts(remote);
+        if(local.total === 0){ await cloudRestoreFromCloud(true); cloudStartTimers(); return; }
+        cloudShowFirstSync(local, rc);
+    } catch(e){ cloudHandleError(e); }
+}
+function cloudShowFirstSync(local, remote){
+    var ex = document.getElementById('cloudFirstModal'); if(ex) ex.remove();
+    var m = document.createElement('div'); m.className = 'modal show'; m.id = 'cloudFirstModal';
+    m.innerHTML = '<div class="modal-content" style="max-width:540px;">'
+        + '<div class="modal-header"><h3 class="modal-title">Join cloud sync</h3><button class="modal-close" onclick="cloudFirstChoose(\'cancel\')">\u00d7</button></div>'
+        + '<div class="modal-body"><p style="line-height:1.5;margin-bottom:12px;">The cloud already holds data, and so does this device.</p>'
+        + '<div class="cs-compare"><div><strong>On this device</strong><br>' + escapeHtml(_cloudCountsText(local)) + '</div><div><strong>In the cloud</strong><br>' + escapeHtml(_cloudCountsText(remote)) + '</div></div>'
+        + '<button class="btn btn-primary" style="width:100%;margin-top:14px;" onclick="cloudFirstChoose(\'merge\')">Merge them (recommended)</button>'
+        + '<div class="combo-hint" style="margin-bottom:10px;">Records only on one side are kept. Where the same record differs, the cloud copy wins. A backup of this device is saved first.</div>'
+        + '<button class="btn btn-secondary" style="width:100%;" onclick="cloudFirstChoose(\'cloud\')">Use the cloud copy only</button>'
+        + '<div class="combo-hint">Replaces what is on this device with the cloud data (a backup is saved first). Choose this for a new phone.</div></div>'
+        + '<div class="modal-footer"><button class="btn btn-secondary" onclick="cloudFirstChoose(\'cancel\')">Cancel</button></div></div>';
+    document.body.appendChild(m);
+}
+async function cloudFirstChoose(how){
+    var m = document.getElementById('cloudFirstModal'); if(m) m.remove();
+    var st = _cloud();
+    if(how === 'cancel'){ st.enabled = false; _cloudSave(); cloudSetStatus('off'); return; }
+    st.enabled = true; _cloudSave(); cloudStartTimers();
+    if(how === 'cloud') await cloudRestoreFromCloud(true);
+    else await cloudSync('first', { first:true, manual:true });
+}
+async function cloudRestoreFromCloud(skipConfirm){
+    var st = _cloud();
+    if(!skipConfirm && !confirm('Replace everything on this device with the cloud copy?\n\nA backup of this device is saved first, so you can undo it from Settings.')) return;
+    try{
+        cloudSetStatus('syncing');
+        var tok = await cloudToken(); await cloudResolve(tok);
+        var stat = await cloudStat(tok);
+        if(!stat.exists) throw cloudErr('config', 'There is no cloud file yet.');
+        var remote = await cloudDownload(tok);
+        try{ await takeSafetySnapshot('before restoring from cloud'); }catch(e){}
+        var empty = { tables:{}, tombstones:{} }; CLOUD_TABLES.forEach(function(t){ empty.tables[t] = []; });
+        var merged = cloudMergeDocs(empty, remote, Date.now()).doc;
+        cloudApplyMerged(merged);
+        st.enabled = true; st.hold = null; st.dirty = false; st.etag = stat.etag; st.sig = _cloudSig(merged); st.lastSyncAt = Date.now(); st.lastError = '';
+        _cloudSave(); cloudSetStatus('idle'); cloudRefreshPages();
+        showAlert('This device now matches the cloud copy', 'success');
+    } catch(e){ cloudHandleError(e); }
+}
+async function cloudKeepLocal(){
+    var st = _cloud();
+    try{
+        var tok = await cloudToken(); await cloudResolve(tok);
+        var stat = await cloudStat(tok), n = 0, now = Date.now();
+        if(stat.exists){
+            var remote = await cloudDownload(tok);
+            CLOUD_TABLES.forEach(function(t){
+                var tb = (remote.tombstones && remote.tombstones[t]) || {};
+                (Array.isArray(appData[t]) ? appData[t] : []).forEach(function(r){ var id = String(r.id); if(tb[id] && tb[id].at > (r.updatedAt || 0)){ r.updatedAt = now; r.updatedBy = st.deviceId; n++; } });
+            });
+        }
+        st.hold = null; st.dirty = true; __cloudVersion++; _cloudSave(); saveAllDataToStorage();
+        await cloudSync('manual', { manual:true, allowMass:true, forceDownload:true });
+        showAlert(n + ' record' + (n === 1 ? '' : 's') + ' kept and shared again', 'success');
+    } catch(e){ cloudHandleError(e); }
+}
+function cloudReleaseHold(){ var st = _cloud(); st.hold = null; _cloudSave(); return cloudSync('manual', { manual:true, allowMass:true, forceDownload:true }); }
+function cloudDisconnect(){
+    if(!confirm('Disconnect this device from cloud sync?\n\nYour data stays on this device and nothing is deleted from the cloud.')) return;
+    var st = _cloud();
+    st.enabled = false; st.awaitingLogin = false; st.account = ''; st.hold = null; st.etag = ''; st.sig = ''; st.lastError = '';
+    if(__cloudTimer){ clearTimeout(__cloudTimer); __cloudTimer = null; }
+    try{ if(__cloudApp && __cloudApp.clearCache) __cloudApp.clearCache(); }catch(e){}
+    try{ if(typeof localStorage.key === 'function'){ var rm = []; for(var i = 0; i < localStorage.length; i++){ var k = localStorage.key(i); if(k && k.indexOf('msal.') === 0) rm.push(k); } rm.forEach(function(k){ localStorage.removeItem(k); }); } }catch(e){}
+    __cloudApp = null; _cloudSave(); cloudSetStatus('off');
+}
+
+/* ---- starting up, timers ---- */
+function cloudStartTimers(){
+    if(__cloudListening) return; __cloudListening = true;
+    var kick = function(why){ var st = _cloud(); if(!st.enabled || !st.auto) return; var now = Date.now(); if(now - __cloudLastKick < 15000) return; __cloudLastKick = now; cloudSync(why); };
+    try{ document.addEventListener('visibilitychange', function(){ if(!document.hidden) kick('visible'); }); }catch(e){}
+    try{ window.addEventListener('focus', function(){ kick('focus'); }); }catch(e){}
+    try{ window.addEventListener('online', function(){ __cloudLastKick = 0; kick('online'); }); }catch(e){}
+    try{ window.addEventListener('offline', function(){ if(_cloud().enabled) cloudSetStatus('offline'); }); }catch(e){}
+    setInterval(function(){ var st = _cloud(); if(st.enabled && st.auto && !document.hidden) cloudSync('timer'); }, 120000);
+}
+async function cloudSyncInit(){
+    var st = _cloud();
+    cloudRefreshUi();
+    if(!st.adopted && !st.enabled && !st.awaitingLogin) return;
+    cloudNoteChange();                                  // pick up anything changed since last time (e.g. by another page)
+    var back = /[#?&](code|error|state)=/.test(String(location.hash || '') + String(location.search || ''));
+    var app = null;
+    if(st.awaitingLogin || back || st.enabled){
+        try{
+            app = await cloudGetApp();
+            var res = await app.handleRedirectPromise();
+            if(res && res.account){ if(app.setActiveAccount) app.setActiveAccount(res.account); st.account = res.account.username || st.account; _cloudSave(); }
+        } catch(e){ st.awaitingLogin = false; if(e && e.code === 'msal'){ if(st.enabled) cloudSetStatus('offline'); else cloudHandleError(e); } else { cloudHandleError(e); st.lastError = cloudMsalMessage(e); } _cloudSave(); cloudRefreshUi(); if(!st.enabled) return; }
+    }
+    if(st.awaitingLogin){ st.awaitingLogin = false; _cloudSave(); if(app && (app.getAllAccounts() || []).length) await cloudFirstSyncFlow(); else cloudRefreshUi(); return; }
+    if(st.enabled){ cloudStartTimers(); cloudSync('start'); }
+}
+
+/* ---- what you see: Settings section, header chip ---- */
+function cloudSetStatus(s){ __cloudStatus = s; cloudRefreshUi(); }
+function _cloudAgo(ms){
+    if(!ms) return 'never';
+    var s = Math.round((Date.now() - ms) / 1000);
+    if(s < 45) return 'just now'; if(s < 3600) return Math.round(s / 60) + ' min ago'; if(s < 86400) return Math.round(s / 3600) + ' h ago';
+    return new Date(ms).toLocaleDateString();
+}
+function _cloudStatusHtml(){
+    var st = _cloud(), s = __cloudStatus, cls = 'cs-box', txt;
+    if(!st.enabled && !st.awaitingLogin && s !== 'error' && s !== 'syncing'){ txt = 'Not connected. This device keeps its own copy of the data.'; }
+    else if(st.hold){ cls += ' cs-warn'; txt = st.hold.type === 'local' ? ('\u26a0\ufe0f Paused: ' + st.hold.n + ' records were deleted on this device. Share the deletions with your other devices, or bring the records back from the cloud.') : ('\u26a0\ufe0f Paused: another device deleted ' + st.hold.n + ' records that are still on this device. Nothing has been changed here.'); }
+    else if(s === 'syncing'){ txt = '\u23f3 Syncing\u2026'; }
+    else if(s === 'offline'){ cls += ' cs-warn'; txt = 'Offline. Changes are saved on this device and will sync when you are back online.'; }
+    else if(s === 'signin'){ cls += ' cs-warn'; txt = 'Sign-in needed. Tap Sign in to continue syncing.'; }
+    else if(s === 'error'){ cls += ' cs-err'; txt = '\u26a0\ufe0f ' + escapeHtml(st.lastError || 'Sync problem'); }
+    else if(s === 'dirty' || st.dirty){ txt = 'Changes waiting to upload\u2026'; }
+    else { cls += ' cs-ok'; txt = '\u2713 In sync \u00b7 last synced ' + _cloudAgo(st.lastSyncAt); }
+    return '<div class="' + cls + '">' + txt + (st.enabled && st.account ? '<div class="cs-sub">Signed in as ' + escapeHtml(st.account) + ' \u00b7 this device: ' + escapeHtml(st.deviceName) + '</div>' : '') + '</div>';
+}
+function _cloudButtonsHtml(){
+    var st = _cloud(), s = __cloudStatus, b = function(label, fn, cls){ return '<button class="btn ' + (cls || 'btn-secondary') + '" onclick="' + fn + '">' + label + '</button>'; };
+    if(st.hold && st.hold.type === 'remote') return b('Remove them here too', 'cloudReleaseHold()', 'btn-primary') + ' ' + b('Keep them (undo the deletion)', 'cloudKeepLocal()') + ' ' + b('Disconnect', 'cloudDisconnect()');
+    if(st.hold) return b('Share these deletions', 'cloudReleaseHold()', 'btn-primary') + ' ' + b('Bring them back from the cloud', 'cloudRestoreFromCloud()') + ' ' + b('Disconnect', 'cloudDisconnect()');
+    if(!st.enabled) return b('Connect to SharePoint', 'cloudConnect()', 'btn-primary');
+    return (s === 'signin' ? b('Sign in', 'cloudSignIn()', 'btn-primary') + ' ' : '') + b('Sync now', 'cloudSyncNow()', s === 'signin' ? 'btn-secondary' : 'btn-primary') + ' ' + b('Restore this device from the cloud', 'cloudRestoreFromCloud()') + ' ' + b('Disconnect', 'cloudDisconnect()');
+}
+function cloudRefreshUi(){
+    var st = __cloud || _cloud();
+    var box = document.getElementById('cloudStatusBox'); if(box) box.innerHTML = _cloudStatusHtml();
+    var btns = document.getElementById('cloudButtons'); if(btns) btns.innerHTML = _cloudButtonsHtml();
+    var chip = document.getElementById('cloudChip');
+    if(chip){
+        var show = !!(st.enabled || st.awaitingLogin);
+        chip.style.display = show ? '' : 'none';
+        if(show){
+            var label = st.hold ? '\u26a0\ufe0f Paused' : ({ idle:'\u2601\ufe0f Synced', syncing:'\u2601\ufe0f Syncing\u2026', dirty:'\u2601\ufe0f Waiting', offline:'\u2601\ufe0f Offline', signin:'\u2601\ufe0f Sign in', error:'\u26a0\ufe0f Sync problem', paused:'\u26a0\ufe0f Paused' }[__cloudStatus] || '\u2601\ufe0f Cloud');
+            chip.textContent = label;
+        }
+    }
+}
+function cloudCopyRedirect(){
+    var uri = cloudRedirectUri();
+    try{ navigator.clipboard.writeText(uri).then(function(){ showAlert('Address copied', 'success'); }, function(){ showAlert(uri, 'info'); }); }catch(e){ showAlert(uri, 'info'); }
+}
+function _cloudSectionHtml(){
+    var st = _cloud(), c = st.cfg, ok = _cloudOriginOk();
+    var f = function(id, label, val, ph, hint){ return '<div class="form-group"><label class="form-label">' + label + '</label><input type="text" id="' + id + '" class="form-input" value="' + escapeAttr(val || '') + '" placeholder="' + escapeAttr(ph || '') + '" autocomplete="off" autocapitalize="off" spellcheck="false" onchange="cloudSaveFields()">' + (hint ? ('<div class="combo-hint">' + hint + '</div>') : '') + '</div>'; };
+    var uri = cloudRedirectUri();
+    return '<div class="form-section" id="cloudSyncSection"><div class="form-section-title">\u2601\ufe0f Cloud sync (SharePoint)</div>'
+        + '<p style="font-size:.88em;color:var(--text-secondary);line-height:1.5;margin-bottom:10px;">Keeps the same data on your laptop and iPhone by saving it to a file in a SharePoint library. It stays inside your Microsoft 365: you sign in with your work account. Edits from both devices are merged record by record.</p>'
+        + (ok ? '' : '<div class="cs-box cs-warn">This page was opened from a file on this computer. Cloud sync needs the app\u2019s web address (https://\u2026) instead \u2014 see the setup steps below.</div>')
+        + '<div id="cloudStatusBox">' + _cloudStatusHtml() + '</div>'
+        + '<details id="cloudFieldsBox" style="margin:12px 0;"' + (st.enabled ? '' : ' open') + '><summary style="cursor:pointer;font-weight:600;font-size:.92em;margin-bottom:8px;">Connection details</summary>'
+        + f('cloudClientId', 'Application (client) ID', c.clientId, '12345678-abcd-1234-abcd-1234567890ab', 'From the app registration in Microsoft Entra.')
+        + f('cloudTenantId', 'Directory (tenant) ID', c.tenantId, '12345678-abcd-1234-abcd-1234567890ab', '')
+        + f('cloudSiteUrl', 'SharePoint site address', c.siteUrl, 'https://yourcompany.sharepoint.com/sites/YourSite', 'The address of the site that holds the library.')
+        + f('cloudFolder', 'Folder in the library', c.folder, 'KeyManager', 'Created if it does not exist. Leave empty for the top of the library.')
+        + f('cloudFileName', 'File name', c.fileName, 'keymanager-sync.json', 'Use a new name \u2014 not an old backup file.')
+        + '<details style="margin:6px 0 10px;"><summary style="cursor:pointer;font-size:.88em;color:var(--text-secondary);">Advanced</summary>'
+        + f('cloudLibrary', 'Library name (optional)', c.library, '', 'Leave empty for the site\u2019s main Documents library.')
+        + f('cloudScope', 'Permission requested', c.scope, 'Sites.ReadWrite.All', 'Your administrator may prefer Sites.Selected (access to just this one site).')
+        + '</details>'
+        + '<label class="check" style="display:flex;align-items:center;gap:8px;font-size:.9em;margin:6px 0;"><input type="checkbox" id="cloudAuto"' + (st.auto ? ' checked' : '') + ' onchange="cloudSaveFields()" style="width:auto;"> Sync automatically (when you open the app, after changes, and every couple of minutes)</label>'
+        + '</details>'
+        + '<div id="cloudButtons" style="display:flex;flex-wrap:wrap;gap:8px;">' + _cloudButtonsHtml() + '</div>'
+        + '<details style="margin-top:14px;"><summary style="cursor:pointer;font-weight:600;font-size:.9em;">Setup steps</summary><ol style="font-size:.88em;line-height:1.6;margin:8px 0 0 18px;color:var(--text-secondary);">'
+        + '<li>Put this app on a web address (https://\u2026) \u2014 it cannot run from SharePoint itself.</li>'
+        + '<li>In <strong>Microsoft Entra \u2192 App registrations \u2192 New registration</strong>: single tenant, platform <strong>Single-page application</strong>, redirect address: <div style="display:flex;gap:6px;margin:4px 0;"><input type="text" class="form-input" readonly value="' + escapeAttr(uri) + '" onclick="this.select()" style="font-size:.85em;"><button class="btn btn-sm btn-secondary" onclick="cloudCopyRedirect()">Copy</button></div></li>'
+        + '<li>Under <strong>API permissions</strong> add Microsoft Graph \u2192 Delegated \u2192 <code>Sites.ReadWrite.All</code>, then ask an administrator to <strong>grant consent</strong>.</li>'
+        + '<li>Copy the two IDs from the registration\u2019s Overview page into the boxes above, enter the site address, and tap <strong>Connect</strong>.</li>'
+        + '<li>On the iPhone open the same web address, enter the same details, and choose <strong>Use the cloud copy only</strong>.</li></ol></details></div>';
 }
 
 // Make functions globally accessible
