@@ -1252,6 +1252,13 @@
         .cs-sub { font-size:0.85em; opacity:0.8; margin-top:2px; }
         .cs-compare { display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:0.9em; }
         .cs-compare > div { border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+        .cs-adv { margin:0 0 16px; }
+        .cs-adv > summary { cursor:pointer; font-weight:600; font-size:0.92em; padding:10px 14px; border:1px solid var(--border); border-radius:8px; background:var(--bg-secondary, #f3f4f6); }
+        .cs-adv[open] > summary { margin-bottom:10px; }
+        .fs-files { font-size:0.85em; color:var(--text-secondary); line-height:1.5; }
+        .fs-files ul { margin:4px 0 0 18px; }
+        .fs-files code { font-size:0.95em; word-break:break-all; }
+        .fs-files .fs-bad { color:#b45309; }
         html.phone .cs-compare { grid-template-columns:1fr; }
         .data-table .loc-site { display:none; }
         html.phone .data-table .loc-site { display:inline; color:var(--text-secondary); font-size:0.9em; }
@@ -1974,9 +1981,11 @@
 	/* v2.16.1: a key kept in an 'Other' (typed) cabinet can record the site that cabinet is at (name + number); keys in a saved cabinet show that cabinet's site. */
 	/* v2.17.0: Settings > Cloud sync keeps the data in one file in a SharePoint library (Microsoft Graph, work-account sign-in) so a laptop and an iPhone share it.
 	   Each record is stamped when it changes; a sync merges record by record (newest edit wins, deletions are remembered, key custody history is never lost). */
+	/* v2.18.0: Settings > Folder sync shares the data through a OneDrive/SharePoint synced folder with no sign-in: each device saves its own file there and merges the other devices' files
+	   (laptop: automatic via the browser's folder access; iPhone: pick the other file(s) then save your own). Deletion notes are now kept for a year (a hand-synced phone can sit unused for months). */
 	// Enhanced Data Structure with Metadata
 let appData = {
-    version: '2.17.0',
+    version: '2.18.0',
     metadata: {
         lastModified: null,
         lastBackup: null,
@@ -4235,7 +4244,11 @@ function loadSettingsContent(content) {
                 </div>
 
                 <!-- General Settings -->
+                ${_folderSectionHtml()}
+
+                <details class="cs-adv"><summary>☁️ Microsoft sign-in sync (needs IT approval) — not in use</summary>
                 ${_cloudSectionHtml()}
+                </details>
 
                 ${_viewModeSectionHtml()}
 
@@ -6575,7 +6588,7 @@ function clearStorage() {
             kmDb.del('handles', 'autosave').catch(function(){});
             localStorage.clear();
             appData = {
-                version: '2.17.0',
+                version: '2.18.0',
                 metadata: {
                     lastModified: null,
                     lastBackup: null,
@@ -10138,7 +10151,7 @@ function refreshKeyLocationSite(){
 // A sync downloads the cloud file, merges record by record (newest edit wins, deletions are remembered), applies it here, and uploads the result.
 var CLOUD_KEY = 'keyManagerCloud';
 var CLOUD_TABLES = ['keys', 'loans', 'sites', 'technicians', 'cabinets', 'audits', 'customers'];
-var CLOUD_MASS_MIN = 10, CLOUD_MASS_FRAC = 0.5, CLOUD_TOMB_DAYS = 90, CLOUD_MAX_BYTES = 3800000;
+var CLOUD_MASS_MIN = 10, CLOUD_MASS_FRAC = 0.5, CLOUD_TOMB_DAYS = 365, CLOUD_MAX_BYTES = 3800000;
 var CLOUD_MSAL_URLS = ['https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js', 'https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js'];
 var __cloud = null, __cloudBusy = false, __cloudAgain = false, __cloudTimer = null, __cloudApp = null, __cloudStatus = 'off', __cloudVersion = 0, __cloudListening = false, __cloudLastKick = 0;
 
@@ -10153,13 +10166,13 @@ function _cloudDeviceName(){
 function _cloudDefaults(){
     return { v:1, cfg:{ tenantId:'', clientId:'', siteUrl:'', folder:'KeyManager', fileName:'keymanager-sync.json', library:'', scope:'Sites.ReadWrite.All' },
              auto:true, enabled:false, awaitingLogin:false, account:'', deviceId:'D' + Math.random().toString(36).slice(2, 8).toUpperCase(), deviceName:_cloudDeviceName(),
-             siteId:'', driveId:'', resolvedFor:'', etag:'', sig:'', lastSyncAt:0, lastError:'', dirty:false, adopted:false, hold:null, tomb:{}, hash:{} };
+             siteId:'', driveId:'', resolvedFor:'', etag:'', sig:'', lastSyncAt:0, lastError:'', dirty:false, adopted:false, hold:null, tomb:{}, hash:{}, folder:_folderDefaults() };
 }
 function _cloud(){
     if(__cloud) return __cloud;
     var d = _cloudDefaults(), s = null;
     try{ s = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); }catch(e){}
-    if(s && typeof s === 'object'){ for(var k in d){ if(s[k] !== undefined) d[k] = s[k]; } d.cfg = Object.assign(_cloudDefaults().cfg, s.cfg || {}); }
+    if(s && typeof s === 'object'){ for(var k in d){ if(s[k] !== undefined) d[k] = s[k]; } d.cfg = Object.assign(_cloudDefaults().cfg, s.cfg || {}); d.folder = Object.assign(_folderDefaults(), s.folder || {}); }
     if(!d.tomb || typeof d.tomb !== 'object') d.tomb = {};
     if(!d.hash || typeof d.hash !== 'object') d.hash = {};
     __cloud = d; return d;
@@ -10207,15 +10220,18 @@ function cloudNoteChange(){
     if(r.stamped || r.deleted){
         __cloudVersion++; st.dirty = true;
         if(r.deleted >= CLOUD_MASS_MIN && r.deleted >= CLOUD_MASS_FRAC * (r.base + r.deleted)) st.hold = { type:'local', n:r.deleted, at:Date.now() };
-        _cloudSave(); cloudRefreshUi(); cloudSyncSoon();
+        if(st.folder && st.folder.enabled) st.folder.dirty = true;
+        _cloudSave(); cloudRefreshUi(); folderRefreshUi(); cloudSyncSoon(); folderSyncSoon();
     }
 }
 
 /* ---- merging two copies ---- */
-function _cloudNewer(a, b){        // is record a newer than record b? exact ties go to b (the cloud copy), so every device settles on the same one
+function _cloudNewer(a, b, sym){        // is record a newer than record b? An exact tie goes to b (the cloud copy) - or, with sym (several files, no single arbiter), to the larger content, the same on every device
     var at = a.updatedAt || 0, bt = b.updatedAt || 0;
     if(at !== bt) return at > bt;
-    return String(a.updatedBy || '') > String(b.updatedBy || '');
+    var au = String(a.updatedBy || ''), bu = String(b.updatedBy || '');
+    if(au !== bu) return au > bu;
+    return sym ? _cloudCanon(a) > _cloudCanon(b) : false;
 }
 function _cloudMergeHistory(a, b){            // custody history only ever grows, so keep every entry from both copies
     var out = [], seen = {};
@@ -10223,7 +10239,7 @@ function _cloudMergeHistory(a, b){            // custody history only ever grows
     out.sort(function(x, y){ return String((x && x.date) || '').localeCompare(String((y && y.date) || '')); });
     return out;
 }
-function cloudMergeDocs(local, remote, now){
+function cloudMergeDocs(local, remote, now, sym){
     var doc = { tables:{}, tombstones:{} }, stats = { added:0, updated:0, removed:0 };
     var cutoff = (now || Date.now()) - CLOUD_TOMB_DAYS * 86400000;
     CLOUD_TABLES.forEach(function(t){
@@ -10236,7 +10252,7 @@ function cloudMergeDocs(local, remote, now){
         ids.forEach(function(id){
             var l = L[id], r = R[id], tl = TL[id], tr = TR[id];
             var tomb = (tl && tr) ? ((tl.at > tr.at || (tl.at === tr.at && String(tl.by || '') > String(tr.by || ''))) ? tl : tr) : (tl || tr || null);
-            var best = (l && r) ? (_cloudNewer(l, r) ? l : r) : (l || r || null);
+            var best = (l && r) ? (_cloudNewer(l, r, sym) ? l : r) : (l || r || null);
             if(best && tomb && tomb.at > (best.updatedAt || 0)){ if(l) stats.removed++; if(tomb.at >= cutoff) tombOut[id] = tomb; return; }       // deleted after its last edit
             if(best){
                 var rec = JSON.parse(JSON.stringify(best));
@@ -10526,18 +10542,19 @@ async function cloudFirstSyncFlow(){
         cloudShowFirstSync(local, rc);
     } catch(e){ cloudHandleError(e); }
 }
-function cloudShowFirstSync(local, remote){
+function cloudShowFirstSync(local, remote, fn, lab){
+    fn = fn || 'cloudFirstChoose'; lab = lab || {};
     var ex = document.getElementById('cloudFirstModal'); if(ex) ex.remove();
     var m = document.createElement('div'); m.className = 'modal show'; m.id = 'cloudFirstModal';
     m.innerHTML = '<div class="modal-content" style="max-width:540px;">'
-        + '<div class="modal-header"><h3 class="modal-title">Join cloud sync</h3><button class="modal-close" onclick="cloudFirstChoose(\'cancel\')">\u00d7</button></div>'
-        + '<div class="modal-body"><p style="line-height:1.5;margin-bottom:12px;">The cloud already holds data, and so does this device.</p>'
-        + '<div class="cs-compare"><div><strong>On this device</strong><br>' + escapeHtml(_cloudCountsText(local)) + '</div><div><strong>In the cloud</strong><br>' + escapeHtml(_cloudCountsText(remote)) + '</div></div>'
-        + '<button class="btn btn-primary" style="width:100%;margin-top:14px;" onclick="cloudFirstChoose(\'merge\')">Merge them (recommended)</button>'
-        + '<div class="combo-hint" style="margin-bottom:10px;">Records only on one side are kept. Where the same record differs, the cloud copy wins. A backup of this device is saved first.</div>'
-        + '<button class="btn btn-secondary" style="width:100%;" onclick="cloudFirstChoose(\'cloud\')">Use the cloud copy only</button>'
-        + '<div class="combo-hint">Replaces what is on this device with the cloud data (a backup is saved first). Choose this for a new phone.</div></div>'
-        + '<div class="modal-footer"><button class="btn btn-secondary" onclick="cloudFirstChoose(\'cancel\')">Cancel</button></div></div>';
+        + '<div class="modal-header"><h3 class="modal-title">' + (lab.title || 'Join cloud sync') + '</h3><button class="modal-close" onclick="' + fn + '(\'cancel\')">\u00d7</button></div>'
+        + '<div class="modal-body"><p style="line-height:1.5;margin-bottom:12px;">' + (lab.intro || 'The cloud already holds data, and so does this device.') + '</p>'
+        + '<div class="cs-compare"><div><strong>On this device</strong><br>' + escapeHtml(_cloudCountsText(local)) + '</div><div><strong>' + (lab.remoteTitle || 'In the cloud') + '</strong><br>' + escapeHtml(_cloudCountsText(remote)) + '</div></div>'
+        + '<button class="btn btn-primary" style="width:100%;margin-top:14px;" onclick="' + fn + '(\'merge\')">Merge them (recommended)</button>'
+        + '<div class="combo-hint" style="margin-bottom:10px;">' + (lab.mergeHint || 'Records only on one side are kept. Where the same record differs, the cloud copy wins. A backup of this device is saved first.') + '</div>'
+        + '<button class="btn btn-secondary" style="width:100%;" onclick="' + fn + '(\'cloud\')">' + (lab.onlyBtn || 'Use the cloud copy only') + '</button>'
+        + '<div class="combo-hint">' + (lab.onlyHint || 'Replaces what is on this device with the cloud data (a backup is saved first). Choose this for a new phone.') + '</div></div>'
+        + '<div class="modal-footer"><button class="btn btn-secondary" onclick="' + fn + '(\'cancel\')">Cancel</button></div></div>';
     document.body.appendChild(m);
 }
 async function cloudFirstChoose(how){
@@ -10607,6 +10624,7 @@ function cloudStartTimers(){
 async function cloudSyncInit(){
     var st = _cloud();
     cloudRefreshUi();
+    try{ folderInit(); }catch(e){ console.warn(e); }
     if(!st.adopted && !st.enabled && !st.awaitingLogin) return;
     cloudNoteChange();                                  // pick up anything changed since last time (e.g. by another page)
     var back = /[#?&](code|error|state)=/.test(String(location.hash || '') + String(location.search || ''));
@@ -10655,11 +10673,11 @@ function cloudRefreshUi(){
     var btns = document.getElementById('cloudButtons'); if(btns) btns.innerHTML = _cloudButtonsHtml();
     var chip = document.getElementById('cloudChip');
     if(chip){
-        var show = !!(st.enabled || st.awaitingLogin);
+        var show = !!(st.enabled || st.awaitingLogin || (st.folder && st.folder.enabled));
         chip.style.display = show ? '' : 'none';
         if(show){
             var label = st.hold ? '\u26a0\ufe0f Paused' : ({ idle:'\u2601\ufe0f Synced', syncing:'\u2601\ufe0f Syncing\u2026', dirty:'\u2601\ufe0f Waiting', offline:'\u2601\ufe0f Offline', signin:'\u2601\ufe0f Sign in', error:'\u26a0\ufe0f Sync problem', paused:'\u26a0\ufe0f Paused' }[__cloudStatus] || '\u2601\ufe0f Cloud');
-            chip.textContent = label;
+            chip.textContent = (!st.enabled && !st.awaitingLogin && st.folder && st.folder.enabled) ? _folderChipLabel() : label;
         }
     }
 }
@@ -10694,6 +10712,409 @@ function _cloudSectionHtml(){
         + '<li>Under <strong>API permissions</strong> add Microsoft Graph \u2192 Delegated \u2192 <code>Sites.ReadWrite.All</code>, then ask an administrator to <strong>grant consent</strong>.</li>'
         + '<li>Copy the two IDs from the registration\u2019s Overview page into the boxes above, enter the site address, and tap <strong>Connect</strong>.</li>'
         + '<li>On the iPhone open the same web address, enter the same details, and choose <strong>Use the cloud copy only</strong>.</li></ol></details></div>';
+}
+
+// ===================== v2.18.0: folder sync through a OneDrive / SharePoint synced folder =====================
+// Every device saves its OWN small file (keymanager-sync_<device>_<id>.json) in one shared folder and merges the other devices' files.
+// Nobody ever edits somebody else's file, so OneDrive never has to resolve a clash, and no sign-in or app registration is needed.
+// Laptop (Chrome / Edge): the folder is opened once and kept in sync.  iPhone (Safari cannot open folders): pick the other file(s), then save your own.
+var FOLDER_FILE_RE = /^keymanager-sync.*\.json$/i, FOLDER_MAX_BYTES = 30000000, FOLDER_HANDLE_ID = 'foldersync';
+var __folderDir = null, __folderBusy = false, __folderAgain = false, __folderTimer = null, __folderStatus = 'off', __folderListening = false, __folderLastKick = 0, __folderCtx = null;
+var FOLDER_JOIN_LABELS = { title:'Join folder sync', intro:'The folder already holds data from another device, and so does this device.', remoteTitle:'In the other devices\u2019 files',
+    mergeHint:'Records only on one side are kept. If the same record differs, the copy edited most recently wins; where neither has been edited since sync began, the other devices\u2019 copy is kept. A backup of this device is saved first.',
+    onlyBtn:'Use the other devices\u2019 data only', onlyHint:'Replaces what is on this device (a backup is saved first). Choose this for a new phone.' };
+
+function _folderDefaults(){ return { enabled:false, mode:'folder', auto:true, joined:false, dirName:'', lastSyncAt:0, lastError:'', lastNote:'', sig:'', lastSavedSig:'', seen:{}, files:[], dirty:false }; }
+function _folder(){ return _cloud().folder; }
+function _folderSupported(){ try{ return typeof window.showDirectoryPicker === 'function'; }catch(e){ return false; } }
+function folderOwnFileName(){
+    var st = _cloud(), nm = String(st.deviceName || 'device').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'device';
+    return 'keymanager-sync_' + nm + '_' + st.deviceId + '.json';
+}
+function folderParseDoc(text){
+    var doc;
+    try{ doc = JSON.parse(text); }catch(e){ return { error:'damaged' }; }
+    if(!doc || doc.format !== 'km-sync' || typeof doc.tables !== 'object' || doc.tables === null) return { error:'not a sync file' };
+    if((doc.schema || 1) > 1) return { error:'written by a newer version' };
+    if(!doc.tombstones || typeof doc.tombstones !== 'object') doc.tombstones = {};
+    return { doc:doc };
+}
+function _folderSig(doc){        // like _cloudSig, but the edit stamps count too: a file whose records were only re-stamped (e.g. "keep them") must still be saved
+    var parts = [];
+    CLOUD_TABLES.forEach(function(t){
+        parts.push(t + ':' + ((doc.tables && doc.tables[t]) || []).map(function(r){ return String(r.id) + '=' + _cloudRecHash(r) + '@' + (r.updatedAt || 0) + (r.updatedBy || ''); }).sort().join(','));
+        var tb = (doc.tombstones && doc.tombstones[t]) || {};
+        parts.push(t + '~' + Object.keys(tb).sort().map(function(id){ return id + '@' + tb[id].at; }).join(','));
+    });
+    return _cloudHash(parts.join('|'));
+}
+function _folderEmptyDoc(){ var d = { tables:{}, tombstones:{} }; CLOUD_TABLES.forEach(function(t){ d.tables[t] = []; d.tombstones[t] = {}; }); return d; }
+function _folderMergeAll(base, docs, sym){ docs.forEach(function(d){ base = cloudMergeDocs(base, d.doc, Date.now(), sym !== false).doc; }); return base; }          // sym false: a tie goes to the other devices' copy (joining)
+function _folderChanges(local, merged){
+    var ch = { added:0, removed:0, updated:0 };
+    CLOUD_TABLES.forEach(function(t){
+        var L = {}, M = {};
+        (local.tables[t] || []).forEach(function(r){ L[String(r.id)] = r; });
+        (merged.tables[t] || []).forEach(function(r){ M[String(r.id)] = r; });
+        Object.keys(M).forEach(function(id){ if(!L[id]) ch.added++; else if(_cloudCanon(L[id]) !== _cloudCanon(M[id])) ch.updated++; });
+        Object.keys(L).forEach(function(id){ if(!M[id]) ch.removed++; });
+    });
+    return ch;
+}
+function _folderSummary(ch){ var b = []; if(ch.added) b.push(ch.added + ' new'); if(ch.updated) b.push(ch.updated + ' updated'); if(ch.removed) b.push(ch.removed + ' removed'); return b.length ? b.join(', ') : 'no changes'; }
+
+// merge the other devices' files into this device (shared by the laptop and the iPhone way of working)
+async function folderApplyDocs(docs, opts){
+    opts = opts || {};
+    var st = _cloud();
+    cloudDiff();                                                       // notice anything edited here first
+    var local = cloudLocalDoc(), counts = _cloudCounts(local), merged = _folderMergeAll(local, docs, !opts.first), ch = _folderChanges(local, merged);       // joining: where two pre-sync copies differ, the established devices' copy is kept
+    if(!opts.allowMass && ch.removed >= CLOUD_MASS_MIN && ch.removed >= CLOUD_MASS_FRAC * counts.total){
+        if(!confirm('The other devices\u2019 files say ' + ch.removed + ' of the ' + counts.total + ' records on this device were deleted elsewhere.\n\nRemove them here too?')){
+            if(!opts.noHold){ st.hold = { type:'remote', n:ch.removed, at:Date.now() }; _cloudSave(); }
+            return { held:true, changes:ch, changed:false };
+        }
+    }
+    var changed = _cloudSig(merged) !== _cloudSig(local);
+    if(changed){
+        if(counts.total > 0 && !opts.noSnapshot && (opts.first || ch.removed > 0 || ch.updated > 50)){ try{ await takeSafetySnapshot(opts.first ? 'before joining folder sync' : 'before folder sync changes'); }catch(e){} }
+        cloudApplyMerged(merged);
+    }
+    return { held:false, changes:ch, changed:changed };
+}
+async function folderUseOthersOnly(docs){            // a new device: take the others' data, leave this device's own behind (after a backup)
+    try{ await takeSafetySnapshot('before using the other devices\u2019 data'); }catch(e){}
+    cloudApplyMerged(_folderMergeAll(_folderEmptyDoc(), docs));
+}
+
+/* ---- the folder: permission, reading the others' files, saving this device's file ---- */
+async function folderPermission(dir, request){
+    var o = { mode:'readwrite' };
+    try{
+        if(typeof dir.queryPermission === 'function'){ var p = await dir.queryPermission(o); if(p === 'granted') return 'granted'; if(!request) return p; }
+        if(request && typeof dir.requestPermission === 'function') return await dir.requestPermission(o);
+    }catch(e){ if(!request) return 'prompt'; throw e; }
+    return 'granted';
+}
+async function folderReadOthers(dir, force){
+    var f = _folder(), own = folderOwnFileName(), docs = [], bad = [], files = [], names = {}, list = [], ownPresent = false;
+    for await (var entry of dir.entries()){
+        var nm = entry[0], h = entry[1];
+        if(h && h.kind === 'file' && nm === own) ownPresent = true;
+        if(!h || h.kind !== 'file' || nm === own || !FOLDER_FILE_RE.test(nm)) continue;
+        list.push([nm, h]);
+    }
+    list.sort(function(a, b){ return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });          // always the same order
+    for(var i = 0; i < list.length; i++){
+        var name = list[i][0], file;
+        names[name] = 1;
+        try{ file = await list[i][1].getFile(); }catch(e){ bad.push({ name:name, error:'could not be opened' }); files.push({ name:name, ok:false, note:'could not be opened' }); continue; }
+        var stamp = file.lastModified + ':' + file.size, rec = { name:name, modified:file.lastModified, ok:true, note:'' };
+        if(!force && f.seen[name] === stamp){ rec.note = 'already merged'; files.push(rec); continue; }
+        if(file.size > FOLDER_MAX_BYTES){ rec.ok = false; rec.note = 'too large'; bad.push({ name:name, error:rec.note }); files.push(rec); continue; }
+        var text; try{ text = await file.text(); }catch(e){ rec.ok = false; rec.note = 'could not be read'; bad.push({ name:name, error:rec.note }); files.push(rec); continue; }
+        var p = folderParseDoc(text);
+        if(p.error){ rec.ok = false; rec.note = 'ignored: ' + p.error; bad.push({ name:name, error:p.error }); files.push(rec); continue; }       // not marked as seen, so it is tried again once it changes
+        docs.push({ name:name, doc:p.doc, stamp:stamp }); rec.note = 'merged'; files.push(rec);
+    }
+    return { docs:docs, bad:bad, files:files, names:names, ownPresent:ownPresent };
+}
+async function folderWriteOwn(dir){
+    var fh = await dir.getFileHandle(folderOwnFileName(), { create:true }), w = await fh.createWritable();
+    await w.write(cloudSerialize(cloudLocalDoc())); await w.close();
+}
+
+/* ---- laptop: one sync of the chosen folder ---- */
+async function folderSync(reason, opts){
+    opts = opts || {};
+    var st = _cloud(), f = st.folder;
+    if(!f.enabled || f.mode !== 'folder') return { ok:false, why:'off' };
+    if(!opts.manual && !f.auto && reason !== 'first') return { ok:false, why:'manual-only' };
+    if(st.hold && !opts.allowMass){ folderSetStatus('paused'); return { ok:false, why:'hold' }; }
+    if(__folderBusy){ __folderAgain = true; return { ok:false, why:'busy' }; }
+    if(!__folderDir){ folderSetStatus('needs-folder'); return { ok:false, why:'nofolder' }; }
+    __folderBusy = true; folderSetStatus('syncing');
+    var v0 = __cloudVersion, result = { ok:true };
+    try{
+        if(await folderPermission(__folderDir, false) !== 'granted'){ folderSetStatus('needs-permission'); return { ok:false, why:'permission' }; }
+        var scan = await folderReadOthers(__folderDir, opts.force || opts.first);
+        var res = await folderApplyDocs(scan.docs, opts);
+        if(res.held){ folderSetStatus('paused'); return { ok:false, why:'hold' }; }
+        scan.docs.forEach(function(d){ f.seen[d.name] = d.stamp; });
+        Object.keys(f.seen).forEach(function(n){ if(!scan.names[n]) delete f.seen[n]; });
+        var sig = _folderSig(cloudLocalDoc());
+        if(sig !== f.sig || !scan.ownPresent){ await folderWriteOwn(__folderDir); f.sig = sig; result.wrote = true; }          // also when someone deleted this device's file
+        f.joined = true; f.lastSyncAt = Date.now(); f.lastError = ''; f.files = scan.files;
+        if(res.changed || scan.docs.length) f.lastNote = 'Last merge: ' + _folderSummary(res.changes);
+        f.dirty = (__cloudVersion !== v0);
+        result.changes = res.changes; result.read = scan.docs.length;
+        folderSetStatus('idle');
+        if(res.changed) cloudRefreshPages();
+    } catch(e){ folderHandleError(e); result = { ok:false, error:e }; }
+    finally { __folderBusy = false; _cloudSave(); folderRefreshUi(); if(__folderAgain){ __folderAgain = false; folderSyncSoon(800); } }
+    return result;
+}
+function folderSyncSoon(ms){
+    var st = _cloud(), f = st.folder;
+    if(!f.enabled || f.mode !== 'folder' || !f.auto || st.hold) return;
+    if(__folderTimer) clearTimeout(__folderTimer);
+    __folderTimer = setTimeout(function(){ __folderTimer = null; folderSync('changes'); }, ms == null ? 5000 : ms);
+}
+function folderSyncNow(){ return folderSync('manual', { manual:true, force:true }); }
+function folderStartTimers(){
+    if(__folderListening) return; __folderListening = true;
+    var kick = function(why){ var f = _folder(); if(!f.enabled || f.mode !== 'folder' || !f.auto) return; var now = Date.now(); if(now - __folderLastKick < 15000) return; __folderLastKick = now; folderSync(why); };
+    try{ document.addEventListener('visibilitychange', function(){ if(!document.hidden) kick('visible'); }); }catch(e){}
+    try{ window.addEventListener('focus', function(){ kick('focus'); }); }catch(e){}
+    setInterval(function(){ var f = _folder(); if(f.enabled && f.mode === 'folder' && f.auto && !document.hidden) folderSync('timer'); }, 60000);
+}
+function folderHandleError(e){
+    var f = _folder(), n = e && e.name, msg;
+    if(n === 'AbortError') return;
+    if(n === 'NotFoundError'){ f.lastError = ''; folderSetStatus('needs-folder'); return; }
+    if(n === 'NotAllowedError' || n === 'SecurityError'){ f.lastError = ''; folderSetStatus('needs-permission'); return; }
+    if(n === 'NoModificationAllowedError' || n === 'InvalidStateError') msg = 'The file is busy (OneDrive may be syncing it). It will try again shortly.';
+    else if(n === 'QuotaExceededError') msg = 'There is not enough free space to save the file.';
+    else msg = 'Folder sync problem: ' + String((e && e.message) || e).slice(0, 200);
+    f.lastError = msg; folderSetStatus('error');
+}
+
+/* ---- setting up, joining, reconnecting, stopping ---- */
+async function folderLoadHandle(){ var rec = await kmDb.get('handles', FOLDER_HANDLE_ID); return (rec && rec.handle) || null; }
+async function folderChoose(){
+    if(!_folderSupported()){ showAlert('This browser cannot open a folder. Use manual file sync instead.', 'error'); return; }
+    var dir;
+    try{ dir = await window.showDirectoryPicker({ id:'keymanager-folder-sync', mode:'readwrite' }); }
+    catch(e){
+        if(e && e.name === 'AbortError') return;
+        if(e && e.name === 'SecurityError'){ showAlert('The browser would not open that folder (it may contain system files). Choose the sync folder itself, e.g. KeyDB.', 'error'); return; }
+        folderHandleError(e); return;
+    }
+    var perm; try{ perm = await folderPermission(dir, true); }catch(e){ folderHandleError(e); return; }
+    if(perm !== 'granted'){ showAlert('Permission to use the folder was not granted', 'error'); return; }
+    var st = _cloud(), f = st.folder;
+    __folderDir = dir; f.mode = 'folder'; f.dirName = dir.name || ''; f.joined = false; f.seen = {}; f.sig = ''; f.lastError = '';
+    try{ await kmDb.put('handles', { id:FOLDER_HANDLE_ID, handle:dir }); }catch(e){ /* works for this visit; will ask again next time */ }
+    cloudDiff(); st.hold = null; _cloudSave();                     // from now on this device keeps track of what you change
+    await folderFirstFlow();
+}
+function folderEnableManual(){
+    var st = _cloud(), f = st.folder;
+    f.enabled = true; f.mode = 'manual'; f.joined = false; f.lastError = ''; f.dirty = true; f.lastSavedSig = '';          // this device's file does not exist yet
+    cloudDiff(); st.hold = null; _cloudSave(); folderSetStatus('manual');
+}
+async function folderFirstFlow(){
+    var f = _folder();
+    try{
+        folderSetStatus('syncing');
+        var scan = await folderReadOthers(__folderDir, true);
+        var local = _cloudCounts(cloudLocalDoc()), rc = _cloudCounts(_folderMergeAll(_folderEmptyDoc(), scan.docs));
+        if(local.total > 0 && rc.total > 0){ __folderCtx = { mode:'folder', docs:scan.docs, bad:scan.bad }; cloudShowFirstSync(local, rc, 'folderFirstChoose', FOLDER_JOIN_LABELS); return; }
+        await folderFinishFirst(false);
+    } catch(e){ folderHandleError(e); }
+}
+async function folderFinishFirst(noSnapshot){
+    var f = _folder(); f.enabled = true; f.mode = 'folder'; f.seen = {}; _cloudSave(); folderStartTimers();
+    await folderSync('first', { first:true, manual:true, force:true, noSnapshot:!!noSnapshot });
+}
+async function folderFirstChoose(how){
+    var m = document.getElementById('cloudFirstModal'); if(m) m.remove();
+    var ctx = __folderCtx; __folderCtx = null; var f = _folder();
+    if(!ctx || how === 'cancel'){
+        if(ctx && ctx.mode === 'manual'){ folderSetStatus('manual'); return; }          // only this merge is cancelled; manual mode stays on
+        if(!f.joined) f.enabled = false;
+        _cloudSave(); folderSetStatus(f.enabled ? 'idle' : 'off'); return;
+    }
+    if(how === 'cloud') await folderUseOthersOnly(ctx.docs);
+    if(ctx.mode === 'manual') await folderManualApply(ctx.docs, ctx.bad, { first:true, noSnapshot:how === 'cloud' });
+    else await folderFinishFirst(how === 'cloud');
+}
+async function folderReconnect(){
+    if(!__folderDir){ folderChoose(); return; }
+    var perm; try{ perm = await folderPermission(__folderDir, true); }catch(e){ folderHandleError(e); return; }
+    if(perm !== 'granted'){ showAlert('Permission was not granted', 'error'); return; }
+    folderStartTimers(); await folderSync('reconnect', { manual:true });
+}
+async function folderStop(){
+    if(!confirm('Stop folder sync on this device?\n\nYour data stays here and nothing in the folder is deleted.')) return;
+    var f = _folder();
+    f.enabled = false; f.joined = false; f.seen = {}; f.sig = ''; f.lastError = '';
+    if(__folderTimer){ clearTimeout(__folderTimer); __folderTimer = null; }
+    try{ await kmDb.del('handles', FOLDER_HANDLE_ID); }catch(e){}
+    __folderDir = null; _cloudSave(); folderSetStatus('off');
+}
+async function folderInit(){
+    var f = _folder();
+    folderRefreshUi();
+    if(!f.enabled) return;
+    cloudNoteChange();                                              // pick up anything another page changed
+    if(f.mode === 'manual'){ folderSetStatus('manual'); return; }
+    try{ __folderDir = await folderLoadHandle(); }catch(e){ __folderDir = null; }
+    if(!__folderDir){ folderSetStatus('needs-folder'); return; }
+    var perm = 'prompt'; try{ perm = await folderPermission(__folderDir, false); }catch(e){}
+    if(perm !== 'granted'){ folderSetStatus('needs-permission'); return; }
+    folderStartTimers(); folderSync('start');
+}
+
+/* ---- stopped for safety: the three ways out (laptop) ---- */
+function folderReleaseHold(){ var st = _cloud(); st.hold = null; _cloudSave(); return folderSync('manual', { manual:true, allowMass:true, force:true }); }
+async function folderKeepLocal(){
+    var st = _cloud(), f = st.folder;
+    try{
+        var scan = await folderReadOthers(__folderDir, true), now = Date.now(), n = 0;
+        CLOUD_TABLES.forEach(function(t){
+            var tb = {};
+            scan.docs.forEach(function(d){ var x = (d.doc.tombstones && d.doc.tombstones[t]) || {}; Object.keys(x).forEach(function(id){ if(!tb[id] || x[id].at > tb[id].at) tb[id] = x[id]; }); });
+            (Array.isArray(appData[t]) ? appData[t] : []).forEach(function(r){ var id = String(r.id); if(tb[id] && tb[id].at > (r.updatedAt || 0)){ r.updatedAt = now; r.updatedBy = st.deviceId; n++; } });
+        });
+        st.hold = null; f.dirty = true; __cloudVersion++; _cloudSave(); saveAllDataToStorage();
+        await folderSync('manual', { manual:true, allowMass:true, force:true });
+        showAlert(n + ' record' + (n === 1 ? '' : 's') + ' kept and shared again', 'success');
+    } catch(e){ folderHandleError(e); }
+}
+async function folderRestoreFromOthers(){
+    if(!confirm('Replace everything on this device with the data in the other devices\u2019 files?\n\nA backup of this device is saved first, so you can undo it from Settings.')) return;
+    var st = _cloud();
+    try{
+        folderSetStatus('syncing');
+        var scan = await folderReadOthers(__folderDir, true);
+        if(_cloudCounts(_folderMergeAll(_folderEmptyDoc(), scan.docs)).total === 0){         // never "restore" from nothing: that would empty this device
+            showAlert('There is nothing to restore from: no other device\u2019s file in the folder holds any data yet.', 'error'); folderRefreshUi(); folderSetStatus(__folderStatus === 'syncing' ? 'paused' : __folderStatus); return;
+        }
+        await folderUseOthersOnly(scan.docs);
+        st.hold = null; _cloudSave();
+        await folderSync('manual', { manual:true, allowMass:true, force:true, noSnapshot:true });
+        showAlert('This device now matches the other devices\u2019 data', 'success'); cloudRefreshPages();
+    } catch(e){ folderHandleError(e); }
+}
+
+/* ---- iPhone / manual: merge from files you pick, then save your own file ---- */
+function folderPickFiles(){ var i = document.getElementById('folderPick'); if(i) i.click(); }
+async function folderPickChanged(input){
+    var files = Array.prototype.slice.call((input && input.files) || []);
+    try{ input.value = ''; }catch(e){}
+    if(files.length) await folderMergeFiles(files);
+}
+function _folderReadText(file){
+    if(file && typeof file.text === 'function') return file.text();
+    return new Promise(function(resolve, reject){ var r = new FileReader(); r.onload = function(e){ resolve(e.target.result); }; r.onerror = function(){ reject(new Error('read failed')); }; r.readAsText(file); });
+}
+async function folderMergeFiles(files){
+    var st = _cloud(), f = st.folder, own = folderOwnFileName(), docs = [], bad = [], list = [];
+    if(!f.enabled || f.mode !== 'manual') return;
+    for(var i = 0; i < files.length; i++){
+        var name = files[i].name || 'file', text;
+        if(name === own){ list.push({ name:name, ok:false, note:'this device\u2019s own file (skipped)' }); continue; }
+        try{ text = await _folderReadText(files[i]); }catch(e){ bad.push({ name:name, error:'could not be read' }); list.push({ name:name, ok:false, note:'could not be read' }); continue; }
+        var p = folderParseDoc(text);
+        if(p.error){ bad.push({ name:name, error:p.error }); list.push({ name:name, ok:false, note:'ignored: ' + p.error }); continue; }
+        docs.push({ name:name, doc:p.doc }); list.push({ name:name, ok:true, note:'merged', modified:files[i].lastModified || 0 });
+    }
+    f.files = list;
+    if(!docs.length){ f.lastNote = bad.length ? 'None of those files could be used.' : 'No other device\u2019s file was chosen.'; _cloudSave(); folderSetStatus('manual'); return; }
+    if(!f.joined){
+        var local = _cloudCounts(cloudLocalDoc()), rc = _cloudCounts(_folderMergeAll(_folderEmptyDoc(), docs));
+        if(local.total > 0 && rc.total > 0){ __folderCtx = { mode:'manual', docs:docs, bad:bad }; cloudShowFirstSync(local, rc, 'folderFirstChoose', FOLDER_JOIN_LABELS); return; }
+    }
+    await folderManualApply(docs, bad, { first:!f.joined });
+}
+async function folderManualApply(docs, bad, o){
+    var st = _cloud(), f = st.folder;
+    try{
+        var res = await folderApplyDocs(docs, { first:!!o.first, noSnapshot:!!o.noSnapshot, noHold:true });
+        if(res.held){ f.lastNote = 'Nothing was changed (you chose not to remove ' + res.changes.removed + ' records).'; _cloudSave(); folderSetStatus('manual'); return; }
+        f.joined = true; f.lastSyncAt = Date.now(); f.lastError = '';
+        f.lastNote = 'Merged ' + docs.length + ' file' + (docs.length === 1 ? '' : 's') + ': ' + _folderSummary(res.changes) + (bad.length ? ' (' + bad.length + ' not usable)' : '');
+        f.dirty = (_folderSig(cloudLocalDoc()) !== f.lastSavedSig);
+        _cloudSave(); folderSetStatus('manual'); if(res.changed) cloudRefreshPages();
+    } catch(e){ folderHandleError(e); }
+}
+function folderDownload(text, name){
+    var blob = new Blob([text], { type:'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ try{ URL.revokeObjectURL(url); }catch(e){} }, 5000);
+}
+async function folderSaveMine(){
+    var st = _cloud(), f = st.folder;
+    if(!f.enabled) return;
+    cloudDiff();
+    if(st.hold && st.hold.type === 'local'){
+        if(!confirm('You deleted ' + st.hold.n + ' records on this device.\n\nInclude these deletions in your file, so your other devices remove them too?')) return;
+        st.hold = null;
+    }
+    var doc = cloudLocalDoc(), text = cloudSerialize(doc), name = folderOwnFileName(), sig = _folderSig(doc), file = null;
+    try{ file = new File([text], name, { type:'application/json' }); }catch(e){}
+    var shared = false;
+    if(file && typeof navigator !== 'undefined' && navigator.canShare && navigator.share && navigator.canShare({ files:[file] })){
+        try{ await navigator.share({ files:[file] }); shared = true; }
+        catch(e){ if(e && e.name === 'AbortError'){ folderSetStatus('manual'); return; } }          // cancelled: nothing saved
+    }
+    if(!shared) folderDownload(text, name);
+    f.lastSavedSig = sig; f.dirty = false; f.lastNote = 'Your file was handed over as ' + name + '. Save it into the sync folder (replace the old one).'; _cloudSave(); folderSetStatus('manual');
+}
+
+/* ---- what you see ---- */
+function folderSetStatus(s){ __folderStatus = s; folderRefreshUi(); try{ cloudRefreshUi(); }catch(e){} }
+function _folderChipLabel(){
+    var st = _cloud(), f = st.folder;
+    if(st.hold) return '\u26a0\ufe0f Paused';
+    if(f.mode === 'manual') return f.dirty ? '\ud83d\udcc1 Save file' : '\ud83d\udcc1 Up to date';
+    return ({ idle:(f.dirty ? '\ud83d\udcc1 Waiting' : '\ud83d\udcc1 Synced'), syncing:'\ud83d\udcc1 Syncing\u2026', 'needs-permission':'\ud83d\udcc1 Reconnect', 'needs-folder':'\ud83d\udcc1 Choose folder', error:'\u26a0\ufe0f Folder problem', paused:'\u26a0\ufe0f Paused' }[__folderStatus] || '\ud83d\udcc1 Folder');
+}
+function _folderStatusHtml(){
+    var st = _cloud(), f = st.folder, s = __folderStatus, cls = 'cs-box', txt, sub = '';
+    if(!f.enabled){ txt = 'Not set up. This device keeps its own copy of the data.'; }
+    else if(st.hold && (st.hold.type === 'local' || f.mode === 'folder')){
+        cls += ' cs-warn';
+        txt = st.hold.type === 'local' ? ('\u26a0\ufe0f Paused: ' + st.hold.n + ' records were deleted on this device. ' + (f.mode === 'manual' ? 'When you save your file you will be asked whether to share these deletions.' : 'Share the deletions with your other devices, or bring the records back from their files.'))
+                                       : ('\u26a0\ufe0f Paused: another device deleted ' + st.hold.n + ' records that are still on this device. Nothing has been changed here.');
+    }
+    else if(s === 'syncing'){ txt = '\u23f3 Syncing\u2026'; }
+    else if(s === 'needs-permission'){ cls += ' cs-warn'; txt = 'The browser needs your OK to use the folder again (it asks once each time you reopen it). Click <strong>Reconnect</strong>.'; }
+    else if(s === 'needs-folder'){ cls += ' cs-warn'; txt = 'The sync folder could not be found. It may have been moved or renamed. Choose it again.'; }
+    else if(s === 'error'){ cls += ' cs-err'; txt = '\u26a0\ufe0f ' + escapeHtml(f.lastError || 'Folder sync problem'); }
+    else if(f.mode === 'manual'){
+        txt = 'Manual file mode. ' + (f.lastNote && f.lastSyncAt ? escapeHtml(f.lastNote) + ' \u00b7 ' + _cloudAgo(f.lastSyncAt) : 'No files merged yet.');
+        sub = f.dirty ? '<strong>Your latest changes are not in your file yet.</strong> Tap \u201c2 \u00b7 Save my file\u201d so your other devices can see them.' : 'Your file is up to date.';
+        if(!f.dirty) cls += ' cs-ok'; else cls += ' cs-warn';
+    }
+    else { cls += ' cs-ok'; txt = '\u2713 ' + (f.dirty ? 'Changes waiting \u00b7 ' : 'In sync \u00b7 ') + 'last synced ' + _cloudAgo(f.lastSyncAt) + ' \u00b7 folder \u201c' + escapeHtml(f.dirName || 'folder') + '\u201d'; sub = f.lastNote ? escapeHtml(f.lastNote) : ''; }
+    return '<div class="' + cls + '">' + txt + (sub ? '<div class="cs-sub">' + sub + '</div>' : '') + '</div>';
+}
+function _folderButtonsHtml(){
+    var st = _cloud(), f = st.folder, s = __folderStatus, b = function(label, fn, cls){ return '<button class="btn ' + (cls || 'btn-secondary') + '" onclick="' + fn + '">' + label + '</button>'; };
+    if(!f.enabled) return _folderSupported() ? (b('Choose sync folder\u2026', 'folderChoose()', 'btn-primary') + ' ' + b('Use manual file sync instead', 'folderEnableManual()')) : b('Start manual file sync', 'folderEnableManual()', 'btn-primary');
+    if(f.mode === 'manual') return b('1 \u00b7 Merge from files\u2026', 'folderPickFiles()', f.dirty ? 'btn-secondary' : 'btn-primary') + ' ' + b('2 \u00b7 Save my file\u2026', 'folderSaveMine()', f.dirty ? 'btn-primary' : 'btn-secondary') + ' ' + b('Stop', 'folderStop()');
+    if(st.hold && st.hold.type === 'remote') return b('Remove them here too', 'folderReleaseHold()', 'btn-primary') + ' ' + b('Keep them (undo the deletion)', 'folderKeepLocal()') + ' ' + b('Stop', 'folderStop()');
+    if(st.hold) return b('Share these deletions', 'folderReleaseHold()', 'btn-primary') + ' ' + b('Bring them back from the other devices\u2019 files', 'folderRestoreFromOthers()') + ' ' + b('Stop', 'folderStop()');
+    if(s === 'needs-permission') return b('Reconnect', 'folderReconnect()', 'btn-primary') + ' ' + b('Choose a different folder\u2026', 'folderChoose()') + ' ' + b('Stop', 'folderStop()');
+    if(s === 'needs-folder') return b('Choose sync folder\u2026', 'folderChoose()', 'btn-primary') + ' ' + b('Stop', 'folderStop()');
+    return b('Sync now', 'folderSyncNow()', 'btn-primary') + ' ' + b('Choose a different folder\u2026', 'folderChoose()') + ' ' + b('Stop', 'folderStop()');
+}
+function _folderFilesHtml(){
+    var f = _folder(); if(!f.enabled) return '';
+    var rows = (f.files || []).map(function(x){ return '<li' + (x.ok ? '' : ' class="fs-bad"') + '><code>' + escapeHtml(x.name) + '</code> \u2014 ' + escapeHtml(x.note || '') + (x.modified ? ' \u00b7 saved ' + _cloudAgo(x.modified) : '') + '</li>'; }).join('');
+    return '<div class="fs-files"><div>This device saves: <code>' + escapeHtml(folderOwnFileName()) + '</code></div>'
+        + (rows ? '<div style="margin-top:6px;">Other devices\u2019 files:</div><ul>' + rows + '</ul>' : (f.mode === 'folder' ? '<div style="margin-top:6px;">No other device\u2019s file in the folder yet.</div>' : ''))
+        + '</div>';
+}
+function folderRefreshUi(){
+    var a = document.getElementById('folderStatusBox'); if(a) a.innerHTML = _folderStatusHtml();
+    var b = document.getElementById('folderButtons'); if(b) b.innerHTML = _folderButtonsHtml();
+    var c = document.getElementById('folderFiles'); if(c) c.innerHTML = _folderFilesHtml();
+}
+function _folderSectionHtml(){
+    return '<div class="form-section" id="folderSyncSection"><div class="form-section-title">\ud83d\udcc1 Folder sync (OneDrive / SharePoint)</div>'
+        + '<p style="font-size:.88em;color:var(--text-secondary);line-height:1.5;margin-bottom:10px;">Keeps the same data on your laptop and iPhone through a shared OneDrive or SharePoint folder. Each device saves its own small file there and merges the other devices\u2019 files, so edits from both are combined and nothing is overwritten. No sign-in or app registration needed.</p>'
+        + '<div id="folderStatusBox">' + _folderStatusHtml() + '</div>'
+        + '<div id="folderButtons" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">' + _folderButtonsHtml() + '</div>'
+        + '<div id="folderFiles">' + _folderFilesHtml() + '</div>'
+        + '<input type="file" id="folderPick" multiple accept=".json,application/json" style="display:none;" onchange="folderPickChanged(this)">'
+        + '<details style="margin-top:12px;"><summary style="cursor:pointer;font-weight:600;font-size:.9em;">Setup steps</summary><ol style="font-size:.88em;line-height:1.6;margin:8px 0 0 18px;color:var(--text-secondary);">'
+        + '<li>In SharePoint, open the folder both devices will share and choose <strong>Add shortcut to OneDrive</strong> (or <strong>Sync</strong>). Use a folder only the right people can open \u2014 it will hold all your key data.</li>'
+        + '<li><strong>Laptop (Chrome or Edge):</strong> click <em>Choose sync folder\u2026</em> and pick that folder. The browser asks again each time you reopen it \u2014 click <em>Reconnect</em>.</li>'
+        + '<li><strong>iPhone (or any other browser):</strong> tap <em>Use manual file sync</em>, then <em>1 \u00b7 Merge from files\u2026</em> (pick the other device\u2019s file from OneDrive) and <em>2 \u00b7 Save my file\u2026</em> (Save to Files \u2192 OneDrive \u2192 the same folder \u2192 Replace).</li>'
+        + '<li>On a new phone choose <em>Use the other devices\u2019 data only</em> the first time.</li></ol></details></div>';
 }
 
 // Make functions globally accessible
